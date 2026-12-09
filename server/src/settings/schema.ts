@@ -6,13 +6,13 @@ import { z } from 'zod';
  */
 const assetList = z.array(z.string().trim().min(1).max(20).regex(/^[A-Za-z0-9]+$/, 'asset symbols are alphanumeric')).max(300);
 
-export const SIZING_MODES = ['fixed_usd', 'pct_account', 'multiplier', 'proportional'] as const;
+export const SIZING_MODES = ['fixed_usd', 'pct_account', 'multiplier', 'proportional', 'tiered'] as const;
 
 export const TradingSettings = z.object({
   mode: z.enum(['paper', 'live']).default('paper'),
   /** must be set explicitly (dashboard confirmation) before live orders are ever sent */
   liveConfirmed: z.boolean().default(false),
-  sizingMode: z.enum(SIZING_MODES).default('fixed_usd'),
+  sizingMode: z.enum(SIZING_MODES).default('tiered'),
   /** fixed_usd: notional USD per new copied position */
   fixedUsd: z.number().positive().max(1_000_000).default(25),
   /** pct_account: notional = equity × pct / 100 */
@@ -21,6 +21,18 @@ export const TradingSettings = z.object({
   multiplier: z.number().positive().max(1000).default(1),
   /** proportional: our notional/equity = source notional/source equity × proportionalPct/100 (requires both) */
   proportionalPct: z.number().positive().max(1000).default(100),
+  /**
+   * tiered: notional = free cash × a percentage picked by how many copies are already open and the
+   * trader's Invo win rate (unknown win rate counts as below the threshold):
+   *   fewer than tierOpenPositions open → tierHighPct (win rate ≥ tierWinRatePct) or tierLowPct
+   *   tierOpenPositions or more open    → tierBusyPct (win rate ≥ tierWinRatePct) or tierBusyLowPct
+   */
+  tierOpenPositions: z.number().int().min(1).max(200).default(4),
+  tierWinRatePct: z.number().min(0).max(100).default(85),
+  tierHighPct: z.number().positive().max(100).default(20),
+  tierLowPct: z.number().positive().max(100).default(10),
+  tierBusyPct: z.number().positive().max(100).default(15),
+  tierBusyLowPct: z.number().positive().max(100).default(15),
   maxPositionUsd: z.number().positive().default(250),
   /** computed size above maxPositionUsd: reject the trade, or cap it (logged deviation) */
   sizeOverCapPolicy: z.enum(['reject', 'cap']).default('reject'),

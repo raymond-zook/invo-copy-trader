@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { hashPassword, open, parseMasterKey, seal, verifyPassword } from '../../src/crypto/secrets.js';
-import { crossValidate, defaultSettings, TradingSettings } from '../../src/settings/schema.js';
+import { crossValidate, defaultSettings, TraderOverride, TradingSettings } from '../../src/settings/schema.js';
 import { scrubSecrets } from '../../src/lib/logger.js';
 
 describe('secrets', () => {
@@ -39,6 +39,18 @@ describe('settings validation', () => {
     expect(TradingSettings.safeParse({ foo: 1 }).success).toBe(false);
     expect(TradingSettings.safeParse({ maxLeverage: 0 }).success).toBe(false);
     expect(TradingSettings.safeParse({ allowedAssets: ['SOL;DROP'] }).success).toBe(false);
+  });
+  it('tiered sizing is the default, with 20 / 10 / 15 / 15 % of free cash, 4 open, 85% win rate', () => {
+    const d = defaultSettings();
+    expect(d.trading).toMatchObject({ sizingMode: 'tiered', tierOpenPositions: 4, tierWinRatePct: 85, tierHighPct: 20, tierLowPct: 10, tierBusyPct: 15, tierBusyLowPct: 15 });
+  });
+  it('tiered numbers are validated', () => {
+    expect(TradingSettings.safeParse({ tierHighPct: 0 }).success).toBe(false);
+    expect(TradingSettings.safeParse({ tierLowPct: 101 }).success).toBe(false);
+    expect(TradingSettings.safeParse({ tierWinRatePct: 120 }).success).toBe(false);
+    expect(TradingSettings.safeParse({ tierOpenPositions: 2.5 }).success).toBe(false);
+    expect(TradingSettings.safeParse({ tierOpenPositions: 6, tierWinRatePct: 0, tierBusyLowPct: 100 }).success).toBe(true);
+    expect(TraderOverride.safeParse({ sizingMode: 'tiered' }).success).toBe(true);
   });
   it('cross-field rules', () => {
     const d = defaultSettings();

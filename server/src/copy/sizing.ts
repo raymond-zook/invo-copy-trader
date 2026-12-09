@@ -9,9 +9,39 @@ export interface SizingParams {
   pctAccount: number;
   multiplier: number;
   proportionalPct: number;
+  /** tiered mode: percentages of free cash (see TradingSettings.tier*) */
+  tiers?: TierParams;
   maxPositionUsd: number;
   sizeOverCapPolicy: 'reject' | 'cap';
   minTradeUsd: number;
+}
+
+export interface TierParams {
+  /** this many open copies or more = the "busy" percentages */
+  openPositions: number;
+  /** trader win rate (%) at or above this = the higher percentages */
+  winRatePct: number;
+  highPct: number;
+  lowPct: number;
+  busyPct: number;
+  busyLowPct: number;
+}
+
+/** Account and trader facts the tiered mode needs. */
+export interface TierContext {
+  /** cash not tied up as margin (the exchange's available / withdrawable amount) */
+  freeCash: number;
+  /** copies currently open (as counted for max simultaneous positions) */
+  openPositions: number;
+  /** the trader's Invo win rate in %, null when unknown (no closed trades) */
+  winRate: number | null;
+}
+
+/** Which tier percentage applies (pure; also used to explain the choice). */
+export function pickTier(t: TierParams, c: Pick<TierContext, 'openPositions' | 'winRate'>): { pct: number; busy: boolean; strong: boolean } {
+  const busy = c.openPositions >= t.openPositions;
+  const strong = c.winRate !== null && c.winRate >= t.winRatePct;
+  return { pct: busy ? (strong ? t.busyPct : t.busyLowPct) : (strong ? t.highPct : t.lowPct), busy, strong };
 }
 
 export interface SourceSizeInfo {
@@ -34,7 +64,8 @@ export type SizingResult =
  * recorded in `steps` and persisted in copy_decisions.sizing for audit.
  * Never guesses: modes that need source data refuse when it is missing.
  */
-export function sizeNewPosition(p: SizingParams, src: SourceSizeInfo, equity: number, refPrice: number, szDecimals: number, sourcePrice: number | null): SizingResult {
+export function sizeNewPosition(p: SizingParams, src: SourceSizeInfo, equity: number, refPrice: number, szDecimals: number, sourcePrice: number | null,
+  tier?: TierContext): SizingResult {
   const steps: SizingStep[] = [{ step: 'mode', value: p.mode }, { step: 'reference_price', value: refPrice }];
   const deviations: string[] = [];
   if (!(refPrice > 0)) return { ok: false, reason: 'no valid reference price', steps };
@@ -54,6 +85,19 @@ export function sizeNewPosition(p: SizingParams, src: SourceSizeInfo, equity: nu
       const size = src.size * p.multiplier;
       notional = size * refPrice;
       steps.push({ step: 'source_size', value: src.size }, { step: 'size = source_size × multiplier', value: size, note: `×${p.multiplier}` });
+      break;
+    }
+    case 'tiered': {
+      if (!p.tiers || !tier) return { ok: false, reason: 'tiered sizing needs the free cash, open positions and trader win rate', steps };
+      if (!(tier.freeCash > 0)) return { ok: false, reason: 'no free cash available (all of it is in use as margin)', steps };
+      const { pct, busy, strong } = pickTier(p.tiers, tier);
+      notional = (tier.freeCash * pct) / 100;
+      steps.push(
+        { step: 'free_cash', value: tier.freeCash },
+        { step: 'open_positions', value: tier.openPositions, note: busy ? `${p.tiers.openPositions} or more open` : `fewer than ${p.tiers.openPositions} open` },
+        { step: 'trader_win_rate', value: tier.winRate, note: tier.winRate === null ? `unknown: counts as below ${p.tiers.winRatePct}%` : strong ? `at or above ${p.tiers.winRatePct}%` : `below ${p.tiers.winRatePct}%` },
+        { step: 'notional = free_cash × tier%/100', value: notional, note: `${pct}%` },
+      );
       break;
     }
     case 'proportional': {

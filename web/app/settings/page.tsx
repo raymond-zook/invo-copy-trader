@@ -5,6 +5,7 @@ import { Shell } from '@/components/shell';
 import { Badge, Button, Card, ErrorBox, Field, Modal, Status, Tabs, inputCls, useAction, useConfirm, useToast } from '@/components/ui';
 import { useApi } from '@/lib/hooks';
 import { ago, api, fmtTime } from '@/lib/api';
+import { TieredSizing } from '@/components/tiered-sizing';
 
 type F =
   | { k: string; label: string; type: 'number'; min?: number; max?: number; int?: boolean; nullable?: boolean; hint?: string; step?: string }
@@ -17,7 +18,7 @@ const SPECS: Record<string, { title: string; fields: F[] }> = {
   trading: {
     title: 'Trading & copy sizing',
     fields: [
-      { k: 'sizingMode', label: 'Copy sizing mode', type: 'select', options: [['fixed_usd', 'Fixed USD per position'], ['pct_account', '% of account equity'], ['multiplier', 'Multiplier of source size'], ['proportional', 'Proportional to source equity allocation']], hint: 'Multiplier and proportional need source data; when Invo does not provide it the trade is rejected, never guessed.' },
+      { k: 'sizingMode', label: 'Copy sizing mode', type: 'select', options: [['tiered', 'Tiered % of free cash (see card above)'], ['fixed_usd', 'Fixed USD per position'], ['pct_account', '% of account equity'], ['multiplier', 'Multiplier of source size'], ['proportional', 'Proportional to source equity allocation']], hint: 'Multiplier and proportional need source data; when Invo does not provide it the trade is rejected, never guessed.' },
       { k: 'fixedUsd', label: 'Fixed USD notional', type: 'number', min: 0.01, hint: 'Notional (size × price), not margin.' },
       { k: 'pctAccount', label: '% of account equity (notional)', type: 'number', min: 0.01, max: 1000 },
       { k: 'multiplier', label: 'Size multiplier', type: 'number', min: 0.0001, max: 1000 },
@@ -284,7 +285,7 @@ function SettingsPage() {
         { value: 'notifications', label: 'Notifications' }, { value: 'connections', label: 'Connections' }, { value: 'account', label: 'Account' }, { value: 'system', label: 'System' },
       ]} />
       <ErrorBox error={error} />
-      {data && tab === 'trading' && <><ModeCard trading={data.trading} reload={reload} toast={toast} /><SectionForm section="trading" values={data.trading} onSaved={reload} toast={toast} /></>}
+      {data && tab === 'trading' && <><ModeCard trading={data.trading} reload={reload} toast={toast} /><TieredSizing trading={data.trading} reload={reload} toast={toast} /><SectionForm section="trading" values={data.trading} onSaved={reload} toast={toast} /></>}
       {data && ['risk', 'execution', 'discovery'].includes(tab) && <SectionForm section={tab} values={data[tab]} onSaved={reload} toast={toast} />}
       {data && tab === 'notifications' && <Notifications values={data.notifications} reload={reload} toast={toast} />}
       {tab === 'connections' && <Connections toast={toast} />}

@@ -31,8 +31,11 @@ There are two layers of configuration:
 | Setting | Default | Meaning |
 |---|---|---|
 | `mode` | paper | `live` requires `liveConfirmed=true`, set only through the typed confirmation dialog. |
-| `sizingMode` | fixed_usd | `fixed_usd`: notional of `fixedUsd`. `pct_account`: `pctAccount`% of equity as notional. `multiplier`: source size × `multiplier` (needs the source size). `proportional`: the same fraction of equity as the trader (needs source equity, **which Invo does not expose, so these trades are rejected**). |
+| `sizingMode` | tiered | `tiered`: a percentage of **free cash** as notional, chosen by open copies and the trader's win rate (below). `fixed_usd`: notional of `fixedUsd`. `pct_account`: `pctAccount`% of equity as notional. `multiplier`: source size × `multiplier` (needs the source size). `proportional`: the same fraction of equity as the trader (needs source equity, **which Invo does not expose, so these trades are rejected**). |
 | `fixedUsd` / `pctAccount` / `multiplier` / `proportionalPct` | 25 / 5 / 1 / 100 | Parameters for each mode. |
+| `tierOpenPositions` / `tierWinRatePct` | 4 / 85 | Tiered mode: the open-copy count from which the "busy" percentages apply, and the win-rate threshold (%). |
+| `tierHighPct` / `tierLowPct` | 20 / 10 | Tiered mode, fewer than `tierOpenPositions` copies open: % of free cash for a trader whose win rate is at or above `tierWinRatePct` / below it. |
+| `tierBusyPct` / `tierBusyLowPct` | 15 / 15 | Tiered mode, `tierOpenPositions` or more copies open: the same two cases. |
 | `maxPositionUsd` + `sizeOverCapPolicy` | 250, reject | Above the cap: reject, or cap (logged as a deviation). |
 | `maxOpenPositions` | 10 | |
 | `leverageMode` / `fixedLeverage` | copy / 3 | Copy the trader's leverage, or use a fixed one. |
@@ -42,6 +45,15 @@ There are two layers of configuration:
 | `allowedAssets` / `blockedAssets` | [] / [] | |
 | `copyIncreases` / `copyReductions` | true / true | When off, increases are skipped. With reductions off, a partial reduction is rejected (logged), but a **full close is always mirrored**. |
 | `paperInitialBalance` | 1000 | |
+
+Tiered sizing (Settings → Trading, "Tiered sizing" card): for each new copy, notional = free cash ×
+the tier percentage. Free cash is the exchange's available amount (equity minus margin in use), read
+when the trade arrives. "Open copies" are counted as for `maxOpenPositions` (including copies whose
+order is in flight). The win rate is the trader's Invo win rate shown on their page (refreshed with the
+trader's stats); a trader with no closed trades has no win rate and gets the lower column. Every
+choice is recorded in the trade's sizing steps. `maxPositionUsd`, the minimum trade size and the risk
+limits apply as for any mode; increases and reductions keep following the trader's size changes. A
+per-trader sizing override replaces the global mode for that trader.
 
 Per-trader overrides (trader page): sizing mode and amount, max position, leverage cap, allowed
 assets, and copy increases/reductions.
