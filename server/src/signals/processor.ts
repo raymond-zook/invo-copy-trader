@@ -7,7 +7,7 @@ import { evaluateEntryRisk, type RiskCheck } from '../risk/engine.js';
 import { dailyPnl, peakEquity } from '../risk/metrics.js';
 import { Executor, type ExecutionOutcome } from '../execution/executor.js';
 import { activePositions, closeOrReduce, computeExposure, mapPosition, markClosedExternally, type PositionRow } from '../positions/manager.js';
-import { recordCloseOnInvo, recordOpenOnInvo } from '../positions/invo-record.js';
+import { recordCloseOnInvo, recordOpenOnInvo, recordUpdateOnInvo } from '../positions/invo-record.js';
 import { TraderOverride, type AllSettings } from '../settings/schema.js';
 import type { AccountState, AssetMeta, TradingMode } from '../exchange/types.js';
 import { errMsg, fmtNum, traderLabel } from '../lib/util.js';
@@ -323,17 +323,21 @@ export class SignalProcessor {
     await this.ctx.state.set('consecutive_api_failures', 0);
     const partial = out.status === 'partial';
     await this.recordExecution(s, positionId, mode, action, partial ? 'partial' : 'filled', intended, out, partial ? `partial fill ${out.filled}/${intended}` : null);
-    if (action === 'open') {
+    {
       let qtyAfter = '0';
       try {
         const acct = await exchangeFor(this.ctx, mode).getAccount();
         qtyAfter = fmtNum(acct.positions.find(x => x.coin === s.coin)?.szi ?? 0);
       } catch { /* informational only */ }
-      const firstOrder = (await this.ctx.db.query('SELECT request, response, submitted_at FROM orders WHERE id=$1', [out.orderIds[0]])).rows[0];
-      await recordOpenOnInvo(this.ctx, positionId, {
-        assetIndex: meta.assetIndex, leverage: meta.leverage, isolated: meta.isolated, qtyBefore: meta.qtyBefore, qtyAfter,
-        request: firstOrder?.request, response: firstOrder?.response, nonceMs: firstOrder?.submitted_at ? new Date(firstOrder.submitted_at).getTime() : meta.started,
-      });
+      const subs = await this.invoSubmissions(out.orderIds, meta.started);
+      if (action === 'open') {
+        await recordOpenOnInvo(this.ctx, positionId, {
+          assetIndex: meta.assetIndex, leverage: meta.leverage, isolated: meta.isolated, qtyBefore: meta.qtyBefore, qtyAfter, ...subs[0],
+        }, s.id);
+      } else {
+        await recordUpdateOnInvo(this.ctx, positionId, { signalId: s.id, updateId: s.source_update_id, baseShortId: s.source_base_short_id },
+          { kind: 'increase', assetIndex: meta.assetIndex, qtyBefore: meta.qtyBefore, qtyAfter, leverage: meta.leverage, submissions: subs });
+      }
     }
     await this.ctx.events.notify('trade_copied',
       `✅ Copied ${await this.nameOf(s.invo_user_id)}: ${action} ${(s.direction ?? '').toUpperCase()} ${s.coin} ${out.filled} @ ${out.avgPx?.toPrecision(6)} (${mode})${partial ? ' — PARTIAL fill' : ''}`);
@@ -364,11 +368,13 @@ export class SignalProcessor {
     if (!risk.passed) return this.reject(s, risk.failed.map(f => f.message), { sizing: { steps: adj.steps }, riskChecks: risk.checks }, !risk.failed.every(f => f.rule === 'trading_state'));
     await this.decide(s.id, { decision: 'accept', reasons: ['increase'], sizing: { steps: adj.steps, size: adj.size, notional: adj.notional }, riskChecks: risk.checks });
     const deadline = s.signal_time ? new Date(s.signal_time.getTime() + st.risk.maxSignalAgeSec * 1000) : null;
+    const started = Date.now();
     const out = await this.executor.execute({
       mode: pos.mode, positionId: pos.id, signalId: s.id, purpose: 'increase', coin: pos.coin, isBuy: pos.direction === 'long',
       size: adj.size, reduceOnly: false, leverage, sourcePrice: null, retryDeadline: deadline,
     });
-    return this.afterEntry(s, pos.id, pos.mode, 'increase', out, adj.size, { qtyBefore: '0', assetIndex: asset.index, leverage, isolated: true, started: Date.now() });
+    const qtyBefore = fmtNum(account.positions.find(x => x.coin === pos.coin)?.szi ?? 0);
+    return this.afterEntry(s, pos.id, pos.mode, 'increase', out, adj.size, { qtyBefore, assetIndex: asset.index, leverage, isolated: true, started });
   }
 
   // ───────────────────────────── exits ─────────────────────────────
@@ -458,9 +464,13 @@ export class SignalProcessor {
       const asset = await ex.getAsset(pos.coin);
       let qtyAfter = '0';
       try { qtyAfter = fmtNum((await ex.getAccount()).positions.find(x => x.coin === pos.coin)?.szi ?? 0); } catch { /* */ }
-      const o = (await this.ctx.db.query('SELECT request, response, submitted_at FROM orders WHERE id=$1', [out.orderIds[0]])).rows[0];
-      if (after.status === 'closed') {
-        await recordCloseOnInvo(this.ctx, pos.id, { assetIndex: asset.index, qtyBefore, qtyAfter, request: o?.request, response: o?.response, nonceMs: new Date(o?.submitted_at ?? Date.now()).getTime() });
+      const subs = await this.invoSubmissions(out.orderIds, Date.now());
+      if (after.status !== 'closed') {
+        // still open with a smaller size: report the reduction (linked to the trader's update when it followed one)
+        await recordUpdateOnInvo(this.ctx, pos.id, purpose === 'reduce' && s ? { signalId: s.id, updateId: s.source_update_id, baseShortId: s.source_base_short_id } : null,
+          { kind: 'reduce', assetIndex: asset.index, qtyBefore, qtyAfter, leverage: null, submissions: subs });
+      } else {
+        await recordCloseOnInvo(this.ctx, pos.id, { assetIndex: asset.index, qtyBefore, qtyAfter, ...subs[0] }, s?.id ?? null);
         await this.ctx.events.notify('position_closed',
           `🏁 Closed your copy of ${await this.nameOf(null, pos.trader_id)}: ${pos.direction.toUpperCase()} ${pos.coin} (${({ close: 'trader closed', reduce: 'trader reduced', manual_close: 'closed by you', emergency_close: 'emergency stop' } as Record<string, string>)[purpose] ?? purpose}) @ ${out.avgPx?.toPrecision(6)} — realised P&L $${(after.realized_pnl - after.fees).toFixed(2)} net`);
       }
@@ -478,6 +488,23 @@ export class SignalProcessor {
   }
 
   // ───────────────────────────── helpers ─────────────────────────────
+
+  /** The HL orders of one execution that filled, as Invo records them (hlOrder, nonceMs, hlResponse); at least the first order. */
+  private async invoSubmissions(orderIds: string[], fallbackNonceMs: number): Promise<{ request: unknown; response: unknown; nonceMs: number }[]> {
+    if (!orderIds.length) return [{ request: null, response: null, nonceMs: fallbackNonceMs }];
+    const rows = (await this.ctx.db.query(
+      `SELECT id, hl_action, hl_nonce, response, submitted_at, status FROM orders WHERE id = ANY($1::uuid[])`, [orderIds])).rows;
+    const byId = new Map(rows.map(r => [r.id, r]));
+    const ordered = orderIds.map(id => byId.get(id)).filter(Boolean) as any[];
+    const filled = ordered.filter(r => r.status === 'filled' || r.status === 'partially_filled');
+    return (filled.length ? filled : ordered.slice(0, 1)).map(r => ({
+      // hlOrder is the exact action sent (null for paper orders → nothing is reported);
+      // hlResponse only when we hold HL's own order reply (not a later status lookup)
+      request: r.hl_action ?? null,
+      response: r.response && typeof r.response === 'object' && 'response' in r.response ? r.response : null,
+      nonceMs: r.hl_nonce != null ? Number(r.hl_nonce) : r.submitted_at ? new Date(r.submitted_at).getTime() : fallbackNonceMs,
+    }));
+  }
 
   private async riskFor(s: SignalRow, st: AllSettings, mode: TradingMode, kind: 'open' | 'increase', notional: number, leverage: number,
     account: AccountState, mids: Record<string, number>, traderId: string, traderLimit: number | null,

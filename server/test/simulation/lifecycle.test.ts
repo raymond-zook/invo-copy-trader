@@ -74,6 +74,7 @@ describe('copy lifecycle (paper, full pipeline)', () => {
     expect(red).toHaveLength(1);
     expect(red[0].reduce_only).toBe(true);
     expect(await paperSzi(t, 'SOL')).toBeCloseTo(0.18);
+    expect(t.invo.calls.filter(c => /^\/dex\/(position|mimic)/.test(c.path))).toHaveLength(0); // paper: nothing reported to Invo
   });
 
   it('ACCEPTANCE 3: a source exit closes the correct copied position only', async () => {

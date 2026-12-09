@@ -51,6 +51,8 @@ export interface OrderResult {
   /** true when the request may or may not have reached the exchange (timeout, network) */
   ambiguous: boolean;
   raw: unknown;
+  /** Live only: the exact order action signed and sent, and its nonce (also set when the outcome is ambiguous). */
+  sent?: { action: unknown; nonce: number };
 }
 
 export interface OrderStatus {

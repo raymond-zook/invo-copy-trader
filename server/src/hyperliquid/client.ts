@@ -165,8 +165,7 @@ export class HyperliquidLive implements ExchangeAdapter {
     return n;
   }
 
-  private async exchange(action: Record<string, unknown>): Promise<any> {
-    const nonce = this.nonce();
+  private async exchange(action: Record<string, unknown>, nonce = this.nonce()): Promise<any> {
     const signature = await signL1Action(this.wallet, action, null, nonce, this.isMainnet);
     const resp = await fetch(`${HL_URLS[this.opts.network]}/exchange`, {
       method: 'POST',
@@ -194,15 +193,16 @@ export class HyperliquidLive implements ExchangeAdapter {
     const wire = orderWire({ asset: a.index, isBuy: req.isBuy, px: req.limitPx, sz: req.size, reduceOnly: req.reduceOnly, tif: req.tif, cloid: req.cloid });
     const builder = this.opts.builder && this.opts.builder.address && this.opts.builder.feeTenthsBps > 0 ? this.opts.builder : undefined;
     const action = orderAction([wire], builder);
+    const sent = { action, nonce: this.nonce() };
     let body: any;
     try {
-      body = await this.exchange(action);
+      body = await this.exchange(action, sent.nonce);
     } catch (e) {
       // Timeout / network error / 5xx: the order MAY have been accepted.
       logger.warn({ cloid: req.cloid, err: errMsg(e) }, 'order submission ambiguous');
-      return { outcome: 'unknown', filledSize: 0, avgPx: null, oid: null, error: errMsg(e), ambiguous: true, raw: null };
+      return { outcome: 'unknown', filledSize: 0, avgPx: null, oid: null, error: errMsg(e), ambiguous: true, raw: null, sent };
     }
-    return parseOrderResponse(body, Number(req.size));
+    return { ...parseOrderResponse(body, Number(req.size)), sent };
   }
 
   async queryOrderByCloid(cloid: string): Promise<OrderStatus> {

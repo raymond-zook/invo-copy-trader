@@ -108,6 +108,9 @@ export class Executor {
       } catch (e) {
         res = { outcome: 'unknown', filledSize: 0, avgPx: null, oid: null, error: errMsg(e), ambiguous: true, raw: null };
       }
+      if (res.sent) {
+        await this.ctx.db.query('UPDATE orders SET hl_action=$2, hl_nonce=$3 WHERE id=$1', [orderId, JSON.stringify(res.sent.action), res.sent.nonce]);
+      }
       if (res.outcome === 'unknown') {
         await this.ctx.db.query(`UPDATE orders SET status='unknown', error=$2 WHERE id=$1`, [orderId, res.error]);
         res = await this.resolveUnknown(intent.mode, cloid, Number(sizeStr), exec.executionTimeoutSec * 1000);

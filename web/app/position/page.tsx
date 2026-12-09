@@ -32,11 +32,26 @@ function Detail() {
                 ['Entry price (avg)', fmtNum(p.entry_price, 6)], ['Mark', fmtNum(data.markPrice, 6)], ['Leverage', `${fmtNum(p.leverage, 1)}x`], ['Size', fmtNum(p.size)],
                 ['Size ratio (ours/source)', fmtNum(p.size_ratio, 6)], ['Sizing mode', p.sizing_mode ?? '—'], ['Realised P&L', fmtUsd(Number(p.realized_pnl))], ['Fees', fmtUsd(Number(p.fees), 4)],
                 ['Opened', fmtTime(p.opened_at)], ['Closed', fmtTime(p.closed_at)], ['Invo record', <Status key="i" s={p.invo_record_status} />],
-                ['baseShortId (yours)', p.invo_base_short_id ?? '—'],
+                ['Invo position record', p.invo_position_record_id ?? '—'],
               ]} />
               {p.invo_record_error && <p className="mt-2 text-xs text-warn">{p.invo_record_error}</p>}
             </Card>
           </div>
+          {data.invoReports?.length > 0 && (
+            <Card title="Reported to Invo">
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[480px] text-xs">
+                  <thead className="text-left text-muted"><tr><th className="py-1">Time</th><th>Change</th><th>Sent as</th><th>Result</th></tr></thead>
+                  <tbody>{data.invoReports.map((r: any) => (
+                    <tr key={r.id} className="border-t border-line align-top">
+                      <td className="py-1.5">{fmtTime(r.created_at)}</td><td>{r.kind}</td><td className="font-mono">{r.endpoint}</td>
+                      <td>{r.ok ? <span className="text-up">accepted</span> : <span className="text-down">failed{r.http_status ? ` (${r.http_status})` : ''}{r.error ? `: ${r.error}` : ''}</span>}</td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+              </div>
+            </Card>
+          )}
           <Card title="Signals & decisions">
             {data.signals.map((g: any) => (
               <details key={g.id} className="border-t border-line py-2 first:border-0">

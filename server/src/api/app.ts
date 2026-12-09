@@ -230,15 +230,16 @@ export async function buildApp({ db, env }: ApiDeps): Promise<{ app: FastifyInst
       `SELECT p.*, t.invo_user_id, t.username, row_to_json(sp.*) AS source FROM positions p JOIN traders t ON t.id=p.trader_id
          JOIN source_positions sp ON sp.id=p.source_position_id WHERE p.id=$1`, [id])).rows[0];
     if (!p) return reply.code(404).send({ error: 'not found' });
-    const [orders, updates, sigs, fills] = await Promise.all([
+    const [orders, updates, sigs, fills, invoReports] = await Promise.all([
       db.query(`SELECT * FROM orders WHERE position_id=$1 ORDER BY created_at`, [id]),
       db.query(`SELECT * FROM position_updates WHERE position_id=$1 ORDER BY id`, [id]),
       db.query(`SELECT s.*, d.decision, d.reasons, d.sizing, d.risk_checks, d.deviations FROM signals s LEFT JOIN copy_decisions d ON d.signal_id=s.id
                  WHERE s.source_base_id=$1 ORDER BY s.id`, [p.source.base_id]),
       db.query(`SELECT f.* FROM fills f JOIN orders o ON o.id=f.order_id WHERE o.position_id=$1 ORDER BY f.filled_at`, [id]),
+      db.query(`SELECT id, kind, endpoint, ok, http_status, error, created_at FROM invo_reports WHERE position_id=$1 ORDER BY id`, [id]),
     ]);
     const mids = await views.mids();
-    return { position: p, markPrice: mids[p.coin] ?? null, orders: orders.rows, updates: updates.rows, signals: sigs.rows.map(s => ({ ...s, raw: undefined })), fills: fills.rows };
+    return { position: p, markPrice: mids[p.coin] ?? null, orders: orders.rows.map(o => ({ ...o, hl_action: undefined })), updates: updates.rows, signals: sigs.rows.map(s => ({ ...s, raw: undefined })), fills: fills.rows, invoReports: invoReports.rows };
   });
   app.post('/api/positions/:id/close', async req => {
     const { id } = z.object({ id: uuid }).parse(req.params);

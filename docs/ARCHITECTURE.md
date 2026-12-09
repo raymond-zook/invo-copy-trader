@@ -24,7 +24,7 @@
 
 | Module | Role |
 |---|---|
-| `invo/client.ts` | Client for reverse-engineered Invo endpoints only (refresh token, feed, portfolios, user search and lookup, follow and unfollow, `/dex/trade`, `/dex/position/create\|close`). Every request shape comes from the original code or from Invo's own web app. Refreshes the token proactively and once on a 401. |
+| `invo/client.ts` | Client for reverse-engineered Invo endpoints only (refresh token, feed, portfolios, user search and lookup, follow and unfollow, `/dex/trade`, `/dex/position/create\|update\|close`, `/dex/mimic/copy`). Every request shape comes from the original code or from Invo's own web app. Refreshes the token proactively and once on a 401. |
 | `invo/parse.ts` | Feed post → normalized signal. Coin normalization (`-PERP`, `k` prefixes). Builds the `source_event_key`. |
 | `signals/monitor.ts` | Polls the feed. On first run it records a baseline (history is never replayed). Pages back to fill gaps. Inserts signals idempotently (`ON CONFLICT DO NOTHING`). |
 | `signals/processor.ts` | The signal state machine. Classifies each event against the stored source position (open / increase / reduce / close), then sizes it, risk-checks it and executes it. |
@@ -90,6 +90,31 @@ For every close or reduction:
 Hyperliquid enforces reduce-only on its side as well. The reduce-only flag is part of the signed
 action (proved by the signer equivalence test).
 
+## Reporting copies to Invo (live only)
+
+Copies are reported to Invo the way Invo's own web app reports a Mimic. The app's "PerpsRecorder"
+in `app.invoapp.com/main.dart.js` was read to get the exact requests:
+
+| Change to the copy | Request | Notes |
+|---|---|---|
+| Opened | `POST /dex/position/create` | `entry`, `submission`, `summary`, `mimicMeta` (portfolio, creator, initial update, source `baseId` and `baseShortId`). Invo answers `{positionRecordId, eventId, cloids, oids}`. |
+| Increased / partly reduced, following a trader update | `POST /dex/mimic/copy` | `copy: {investmentId: <trader's update id>, investmentBaseShortId: <trader's baseShortId>, updateType: increase\|decrease}` plus `update` (below). Links the change to the trader's update, like the Mimic button. |
+| Increased / reduced otherwise, or the mimic request rejected (4xx) | `POST /dex/position/update` | `update`: `clientTxId`, `coin`, `assetIndex`, `submissions: [{kind: size_increase\|size_reduce, hlOrder, nonceMs, hlResponse}]`, `summary: {qtyBefore, qtyAfter, intendedLeverage}`. Same `clientTxId` as the rejected mimic request. |
+| Closed | `POST /dex/position/close` | `submission`, `summary`. `baseShortId` is optional (Invo's app also omits it when unknown). |
+
+`hlOrder` is the exact order action signed and sent to Hyperliquid (`{type:"order", orders, grouping,
+builder}`), `nonceMs` its signing nonce, and `hlResponse` Hyperliquid's reply. Live orders store
+these verbatim (`orders.hl_action`, `orders.hl_nonce`), so nothing is rebuilt after the fact.
+
+Guarantees:
+- Reports are sent only after the exchange order has settled. A failed report never changes or
+  retries the trade.
+- A timeout or 5xx is not resent another way, because Invo may already have stored it. Only an
+  outright rejection (4xx) of `/dex/mimic/copy` falls back to `/dex/position/update`.
+- Changes and closes are reported only for copies whose open Invo accepted.
+- Nothing is sent in paper mode, or when `execution.invoRecordPositions` is off.
+- Every request and Invo's answer is kept in `invo_reports` and shown on the position page.
+
 ## Trading states
 
 | State | New entries/increases | Exits & reductions | Set by |
@@ -106,8 +131,9 @@ action (proved by the signer equivalence test).
 - **Signals:** `source_positions` (the trader's position, keyed by Invo `baseId`), `signals`,
   `signal_events`, `copy_decisions`.
 - **Copies:** `positions` (our copies, with all source identifiers: `portfolio_id`, `base_id`,
-  `base_short_id`, initial update/post ids, plus our own Invo `baseShortId`), `position_updates`,
-  `orders`, `fills`, `executions`.
+  `base_short_id`, initial update/post ids, plus Invo's `positionRecordId` for our copy), `position_updates`,
+  `orders` (live orders keep the exact signed HL action and nonce: `hl_action`, `hl_nonce`), `fills`, `executions`,
+  `invo_reports` (every report sent to Invo and Invo's answer).
 - **Paper ledger:** `paper_account`, `paper_positions`, `paper_orders`, `paper_fills`,
   `paper_leverage`.
 - **Monitoring:** `equity_snapshots`, `risk_events`, `system_events`, `notifications`,

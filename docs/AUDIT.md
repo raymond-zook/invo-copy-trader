@@ -75,10 +75,11 @@ No Invo account or Hyperliquid key was available during this work. The following
 were therefore implemented defensively from the existing code + the shapes it
 documents, and are flagged in the final report:
 
-* Exact response shape of `/dex/position/create` (where Invo returns the copy's
-  own `baseShortId`). The client searches the response for it and stores the raw
-  response; if absent the position is flagged `invo_link: unknown` and Invo's
-  documented auto-detection of HL closes is relied upon.
+* Exact response shape of `/dex/position/create`. *Update:* Invo's web app parses
+  it as `{positionRecordId, eventId, cloids, oids}`; there is no `baseShortId`. The
+  app now stores `positionRecordId` and sends update/close reports without a
+  `baseShortId`, exactly as Invo's app does (see ARCHITECTURE.md, "Reporting copies
+  to Invo"). Earlier builds skipped the close report when no `baseShortId` came back.
 * Exact shape of `/dex/trade` responses (used for source-exit reconciliation).
 * Whether feed posts carry source position **size** in a usable unit
   (`update.entrySize`). Modes that need it refuse to trade when it is absent.

@@ -213,42 +213,69 @@ export class InvoClient {
     return this.post('/dex/trade', { investments });
   }
   checkAccountReady() { return this.post('/dex/account/ready', {}); }
+  // Position records, as Invo's own web app ("PerpsRecorder" in app.invoapp.com/main.dart.js) sends them.
   recordOpen(payload: RecordOpenPayload) { return this.post('/dex/position/create', payload); }
+  /** A size change on our own position (Invo's app: recordEdit). */
+  recordUpdate(payload: RecordUpdatePayload) { return this.post('/dex/position/update', payload); }
+  /** A size change made to follow a specific update of the source trade (Invo's app: the Mimic button on an update). */
+  mimicCopy(copy: MimicCopyRef, update: RecordUpdatePayload) { return this.post('/dex/mimic/copy', { copy, update }); }
   recordClose(payload: RecordClosePayload) { return this.post('/dex/position/close', payload); }
   getInvestmentStatus(investmentBaseId: string) { return this.get(`/investment/status/${encodeURIComponent(investmentBaseId)}`); }
 }
+
+/** HL order submission as Invo records it: the signed order action, its nonce and HL's reply. */
+export interface InvoSubmission { hlOrder: unknown; nonceMs: number; hlResponse?: unknown }
 
 export interface RecordOpenPayload {
   clientTxId: string;
   coin: string;
   assetIndex: number;
-  entry: { side: 'long' | 'short'; marginMode: 'isolated' | 'cross'; leverage: number; tpPx: string | null; slPx: string | null };
-  submission: { hlOrder: unknown; nonceMs: number; hlResponse: unknown };
-  summary: { qtyBefore: string; qtyAfter: string; intendedLeverage: number };
+  entry: { side: 'long' | 'short'; marginMode: 'isolated' | 'cross'; leverage?: number; tpPx?: string; slPx?: string };
+  submission: InvoSubmission;
+  summary: { qtyBefore: string; qtyAfter: string; intendedLeverage?: number };
   mimicMeta: {
     portfolioId: string;
     creatorInvoUserId: string;
     initialSourcePaperUpdateId: string;
     sourcePaperTradeBaseId: string;
+    sourcePaperTradeBaseShortId?: string;
   };
 }
 
+/** Body of /dex/position/update, and the `update` half of /dex/mimic/copy. */
+export interface RecordUpdatePayload {
+  clientTxId: string;
+  /** Optional in Invo's app too: Invo finds the position by account + asset when absent. */
+  baseShortId?: string;
+  coin: string;
+  assetIndex: number;
+  submissions: (InvoSubmission & { kind: 'size_increase' | 'size_reduce' })[];
+  summary: { qtyBefore: string; qtyAfter: string; intendedLeverage?: number };
+}
+
+/** The source update being mimicked: its investment (update) id and the source trade's baseShortId. */
+export interface MimicCopyRef { investmentId: string; investmentBaseShortId: string; updateType: 'increase' | 'decrease' }
+
 export interface RecordClosePayload {
   clientTxId: string;
-  baseShortId: string;
+  /** Optional in Invo's app too. */
+  baseShortId?: string;
   assetIndex: number;
-  submission: { hlOrder: unknown; nonceMs: number; hlResponse: unknown };
+  submission: InvoSubmission;
   summary: { qtyBefore: string; qtyAfter: string };
 }
 
-/** Invo does not document where it returns the created position's baseShortId; search defensively. */
-export function findBaseShortId(resp: unknown, depth = 0): string | null {
+/** First non-empty string value of `key` anywhere in an Invo response (shapes vary). */
+export function findStringField(resp: unknown, key: string, depth = 0): string | null {
   if (!resp || typeof resp !== 'object' || depth > 5) return null;
   const o = resp as Record<string, unknown>;
-  if (typeof o.baseShortId === 'string' && o.baseShortId) return o.baseShortId;
+  if (typeof o[key] === 'string' && o[key]) return o[key] as string;
   for (const v of Object.values(o)) {
-    const r = findBaseShortId(v, depth + 1);
+    const r = findStringField(v, key, depth + 1);
     if (r) return r;
   }
   return null;
 }
+
+/** Invo's create reply carries positionRecordId/eventId; a baseShortId is used only if one appears. */
+export function findBaseShortId(resp: unknown): string | null { return findStringField(resp, 'baseShortId'); }

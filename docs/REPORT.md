@@ -38,9 +38,15 @@ original audit is in [AUDIT.md](AUDIT.md).
   the SDK's hidden `setReferrer` call.
 - **Builder fee.** The fee is attached correctly as 35 tenths of a basis point (0.035%). The
   original README claimed 0.35%. The live preflight checks `maxBuilderFee`.
-- **Invo recording.** Copies are recorded on Invo with the real `mimicMeta` and our own
-  `baseShortId`. This step is skipped (and logged) when an identifier is missing; nothing is
-  fabricated.
+- **Invo recording.** Copies are reported to Invo the way Invo's own web app reports a Mimic:
+  - opens via `/dex/position/create`, with the real `mimicMeta`;
+  - increases and reductions via `/dex/mimic/copy`, linked to the trader's update, falling back to
+    `/dex/position/update`;
+  - closes via `/dex/position/close`.
+
+  Each report carries the exact signed Hyperliquid order, its nonce and Hyperliquid's reply. Every
+  report and Invo's answer is logged in `invo_reports`. A report is skipped (and logged) when an
+  identifier is missing; nothing is fabricated.
 - **Reconciliation.** Runs at startup and periodically.
   - In-flight orders are recovered by cloid.
   - Interrupted signals are requeued.
@@ -84,7 +90,7 @@ original audit is in [AUDIT.md](AUDIT.md).
 
 | Item | Status |
 |---|---|
-| Real Invo API calls | **Not executed.** I had no Invo credentials. The client is built on the original code's endpoints and headers, and tested against a faithful fake. The response shapes of `recordOpen` (`/dex/position/create`) and `/dex/trade` are not confirmed; see AUDIT.md. |
+| Real Invo API calls | **Not executed.** I had no Invo credentials. The client is built on the original code's endpoints and headers, and tested against a faithful fake. The request and response shapes of the position reports (`/dex/position/create\|update\|close`, `/dex/mimic/copy`) were later taken from Invo's web app code, but Invo accepting them is **not confirmed until the first live trade** (check the position page's "Reported to Invo" card). The `/dex/trade` shape is not confirmed; see AUDIT.md. |
 | Live order round trip on Hyperliquid testnet | Test written; **skipped** because no testnet agent key was available. The public testnet info API tests **did** run against the real network and pass. |
 | Mainnet live trading | Not exercised, by design. |
 | Proportional sizing | Implemented, but Invo exposes no source equity, so in practice it **rejects** every trade. Use `fixed_usd` or `pct_account`. |

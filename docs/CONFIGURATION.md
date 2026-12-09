@@ -69,7 +69,7 @@ assets, and copy increases/reductions.
 | `minTradeUsd` | 11 | Hyperliquid's minimum is $10 of notional. |
 | `feedPollIntervalSec` / `syncIntervalSec` / `sourceExitCheckIntervalSec` | 5 / 30 / 60 | |
 | `reconcileTolerancePct` | 2 | |
-| `invoRecordPositions` | true | Live only: record copies on Invo with the original's identifiers (preserves the original app's attribution behaviour). |
+| `invoRecordPositions` | true | Live only: report copies to Invo (open, increase, reduce, close) the way Invo's Mimic does, so they show in your Invo portfolio. Off = nothing is reported. Does **not** affect Invo's builder fee, which is part of each Hyperliquid order (`HL_BUILDER_*` in `.env`). |
 
 ## Discovery settings
 

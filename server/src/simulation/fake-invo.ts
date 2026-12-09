@@ -80,13 +80,22 @@ export class FakeInvo {
         return json({ portfolios: this.portfolios.filter(p => p.ownerId === body.userId).map(strip) });
       }
       case '/v1_0/users/follow': case '/v1_0/users/unfollow': return json({ success: true });
-      case '/dex/position/create': return json({ data: { baseShortId: `our${++this.seq}` } });
-      case '/dex/position/close': return json({ success: true });
+      // Reply shapes as Invo's web app parses them: { positionRecordId, eventId, cloids, oids } / { status }.
+      case '/dex/position/create': return json(this.record(`rec${++this.seq}`, [body.submission]));
+      case '/dex/position/update': return json(this.record(body.baseShortId ?? 'rec?', body.submissions));
+      case '/dex/position/close': return json(this.record(body.baseShortId ?? 'rec?', [body.submission]));
+      case '/dex/mimic/copy': return json({ status: 'ok' });
       case '/dex/trade': return json({ investments: body.investments.map((i: any) => this.tradeStatus[i.baseShortId] ?? { baseShortId: i.baseShortId, isOpen: true }) });
       case '/dex/account/ready': return json({ data: { status: 'ready' } });
       default: return json({ error: 'not found' }, 404);
     }
   };
+
+  private record(positionRecordId: string, subs: any[]) {
+    const cloids = subs.flatMap(x => (x?.hlOrder?.orders ?? []).map((o: any) => o.c)).filter(Boolean);
+    const oids = subs.flatMap(x => (x?.hlResponse?.response?.data?.statuses ?? []).map((st: any) => st.filled?.oid ?? st.resting?.oid)).filter((o: any) => o != null);
+    return { positionRecordId, eventId: `evt${this.seq}-${this.calls.length}`, cloids, oids };
+  }
 
   private postSeq = 0;
   /** Publish a trade post (prepends: feed is newest-first). */
