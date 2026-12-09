@@ -46,17 +46,33 @@ There are two layers of configuration:
 Per-trader overrides (trader page): sizing mode and amount, max position, leverage cap, allowed
 assets, and copy increases/reductions.
 
-Portfolios to copy (trader page): all of a trader's Invo portfolios (default) or only the ones
-ticked. Only new opens are filtered; copies already open are always followed to the close. Posts
-from deleted portfolios carry no portfolio, so the bot asks `/dex/trade` (which returns the trade's
-`portfolioId`) and skips the trade if it is not in a ticked portfolio or cannot be placed.
+Portfolios (trader page): each of a followed trader's Invo portfolios has a **Follow** button.
+- **Following a portfolio** makes the worker read its open trades straight from Invo every
+  `portfolioWatchIntervalSec` (`investments/get_investments`, one request per followed portfolio).
+  New trades in it are copied even when the trader never posts them to the feed, with their real
+  direction, entry, leverage and size; size changes are copied as increases or reductions. Trades
+  already open when you follow are recorded and never copied (the same rule as following a trader).
+  When a copied trade leaves the open list, the `/dex/trade` exit check runs at once and the copy
+  is closed at Invo's reported price. A trade that is both posted and in a followed portfolio is
+  copied once.
+- Following in the bot also follows the portfolio on Invo (`portfolios/follow`), best effort: a
+  failure is shown on the trader page and does not stop the bot from reading the portfolio.
+  Unfollowing does the reverse; copies already open keep following their exits. Unfollowing the
+  trader unfollows their portfolios.
+- **"Also copy trades this trader posts from portfolios you don't follow"** (on by default): when on,
+  posted trades from any portfolio are copied, as before. When off, only followed portfolios are
+  copied. Only new opens are filtered; copies already open are always followed to the close. Posts
+  from deleted portfolios carry no portfolio, so the bot asks `/dex/trade` (which returns the trade's
+  `portfolioId`) and skips the trade if it is not in a followed portfolio or cannot be placed.
 
-Unposted-trade alerts: Invo sometimes notifies followers of a trade without publishing a feed post,
-so it cannot be copied (the portfolio list names the asset only). Every
-`unpostedTradeCheckIntervalSec` the worker compares each followed trader's open-trade assets per
-copied portfolio (`get_users_portfolios`) with the trades the feed delivered, and sends one
-`unposted_trade` notification per asset that stays unexplained for 90 s. The first check is a
-baseline; a second unposted trade in an asset already open is not detected.
+Unposted-trade alerts: Invo sometimes notifies followers of a trade without publishing a feed post.
+For portfolios you do not follow (when other portfolios are copied), every
+`unpostedTradeCheckIntervalSec` the worker reads each followed trader's portfolio list
+(`get_users_portfolios`). That list names at most three open assets, so a change in it is only a
+hint: the portfolio's full trade list is then read, and only trades **opened since the previous
+check** are considered. One `unposted_trade` notification is sent per trade that the bot still has
+no record of after 90 s, with its direction, leverage and entry. The first check is a baseline. An
+old trade that merely becomes visible in the three-asset summary is not reported.
 
 ## Risk settings
 
@@ -80,7 +96,8 @@ baseline; a second unposted trade in an asset already open is not detected.
 | `maxRetries` / `retryDelayMs` | 2 / 1500 | Only for the *confirmed* unfilled remainder of an IOC order. |
 | `minTradeUsd` | 11 | Hyperliquid's minimum is $10 of notional. |
 | `feedPollIntervalSec` / `syncIntervalSec` / `sourceExitCheckIntervalSec` | 5 / 30 / 60 | |
-| `unpostedTradeCheckIntervalSec` | 60 | One Invo request per followed trader per check |
+| `unpostedTradeCheckIntervalSec` | 60 | One Invo request per followed trader per check, plus one per portfolio whose summary changed |
+| `portfolioWatchIntervalSec` | 15 | How often each followed portfolio's open trades are read (one Invo request per followed portfolio) |
 | `reconcileTolerancePct` | 2 | |
 | `invoRecordPositions` | true | Live only. **On:** copies are reported to Invo (open, increase, reduce, close) the way Invo's Mimic does, so they show in your Invo portfolio, and every order carries Invo's builder fee (`HL_BUILDER_*`). **Off:** nothing is reported and orders carry **no** builder fee (paper mode charges it the same way). Read for each execution, so a change applies from the next order. Telegram alerts and automatic closes work either way. |
 

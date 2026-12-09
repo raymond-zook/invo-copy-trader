@@ -65,6 +65,7 @@ const SPECS: Record<string, { title: string; fields: F[] }> = {
       { k: 'syncIntervalSec', label: 'Position reconciliation interval (s)', type: 'number', min: 5, max: 3600, int: true },
       { k: 'sourceExitCheckIntervalSec', label: 'Source exit check interval (s)', type: 'number', min: 10, max: 3600, int: true },
       { k: 'unpostedTradeCheckIntervalSec', label: 'Unposted-trade check interval (s)', type: 'number', min: 30, max: 3600, int: true },
+      { k: 'portfolioWatchIntervalSec', label: 'Followed-portfolio read interval (s)', type: 'number', min: 5, max: 600, int: true },
       { k: 'reconcileTolerancePct', label: 'Reconciliation tolerance %', type: 'number', min: 0, max: 50 },
       { k: 'invoRecordPositions', label: 'Report copies to Invo and pay Invo\'s fee (live)', type: 'bool', hint: 'On: each copy shows in your Invo portfolio, and orders carry Invo\'s 0.035% builder fee. Off: nothing is reported to Invo and no Invo fee is added. Telegram alerts and automatic closes work either way.' },
     ],
@@ -214,7 +215,7 @@ function Notifications({ values, reload, toast }: { values: any; reload: () => v
   const [v, setV] = useState(values);
   useEffect(() => setV(values), [values]);
   const { busy, run } = useAction(toast);
-  const EV: Record<string, string> = { trader_followed: 'New followed trader', source_signal: 'Every source signal (noisy)', trade_copied: 'Successful copy', trade_rejected: 'Rejected trade', execution_failed: 'Failed execution', position_closed: 'Position closed', daily_summary: 'Daily summary', loss_threshold: 'Loss / drawdown limit hit', api_failure: 'API failures', auth_expired: 'Authentication expired', worker_crash: 'Worker crash / restart', emergency_stop: 'Emergency stop', reconcile_mismatch: 'Position mismatch', unposted_trade: 'Trade opened without a post (not copied)' };
+  const EV: Record<string, string> = { trader_followed: 'New followed trader', source_signal: 'Every source signal (noisy)', trade_copied: 'Successful copy', trade_rejected: 'Rejected trade', execution_failed: 'Failed execution', position_closed: 'Position closed', daily_summary: 'Daily summary', loss_threshold: 'Loss / drawdown limit hit', api_failure: 'API failures', auth_expired: 'Authentication expired', worker_crash: 'Worker crash / restart', emergency_stop: 'Emergency stop', reconcile_mismatch: 'Position mismatch', unposted_trade: 'Trade opened without a post in a portfolio you don\'t follow (not copied)' };
   return (
     <Card title="Telegram notifications" action={<div className="flex gap-2"><Button busy={busy === 't'} onClick={() => run('t', () => api('/notifications/test', { method: 'POST' }), 'Test message sent')}>Send test</Button><Button variant="primary" busy={busy === 's'} onClick={() => run('s', () => api('/settings/notifications', { method: 'PUT', body: v }), 'Saved').then(reload)}>Save</Button></div>}>
       <label className="mb-3 flex items-center gap-2 text-sm"><input type="checkbox" checked={v.telegramEnabled} onChange={e => setV({ ...v, telegramEnabled: e.target.checked })} />Enable Telegram (configure bot token + chat ID under Connections)</label>

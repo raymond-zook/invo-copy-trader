@@ -13,6 +13,7 @@ import { SignalProcessor } from '../signals/processor.js';
 import { reconcile, recoverInflightOrders, recoverProcessingSignals } from '../positions/reconcile.js';
 import { checkSourceExits } from '../signals/source-exits.js';
 import { checkUnpostedTrades } from '../signals/unposted.js';
+import { watchFollowedPortfolios } from '../signals/portfolio-watch.js';
 import { DiscoveryService } from '../discovery/service.js';
 import { NotificationService } from '../notifications/telegram.js';
 import { TraderService } from '../traders/service.js';
@@ -89,6 +90,10 @@ export async function startWorker(ctx: Ctx, opts: { listen?: boolean; loadCreden
     if (r.closesFound) runner.wake('signals');
   } });
   runner.start({ name: 'unposted_trades', interval: async () => (await s()).execution.unpostedTradeCheckIntervalSec, run: () => checkUnpostedTrades(ctx) });
+  runner.start({ name: 'portfolio_watch', interval: async () => (await s()).execution.portfolioWatchIntervalSec, run: async () => {
+    const r = await watchFollowedPortfolios(ctx);
+    if (r.newSignals) runner.wake('signals');
+  } });
   runner.start({
     name: 'discovery', interval: () => 60,
     run: async () => {

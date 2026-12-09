@@ -192,6 +192,11 @@ export class TraderService {
     } else {
       results.push(`${copies.length} position(s) will keep mirroring the trader until they close`);
     }
+    // their followed portfolios stop with them
+    for (const fp of (await this.ctx.db.query(`SELECT portfolio_id, title FROM followed_portfolios WHERE trader_id=$1 AND status='active'`, [traderId])).rows) {
+      await this.unfollowPortfolio(traderId, fp.portfolio_id, actor);
+      results.push(`stopped following portfolio "${fp.title ?? fp.portfolio_id}"`);
+    }
     await this.maybeInvoUnfollow(traderId);
     await this.ctx.events.audit(actor, 'trader.unfollow', traderId, { policy, results });
     return { results };
@@ -227,28 +232,94 @@ export class TraderService {
   }
 
   /** A trader's current Invo portfolios with what is selected for copying (null = all). */
+  /** A trader's current Invo portfolios, which of them you follow, and whether other portfolios' posted trades are copied. */
   async portfolios(traderId: string) {
     const t = (await this.ctx.db.query(
-      `SELECT t.invo_user_id, f.copy_portfolio_ids FROM traders t LEFT JOIN followed_traders f ON f.trader_id=t.id WHERE t.id=$1`, [traderId])).rows[0];
+      `SELECT t.invo_user_id, f.status, f.copy_other_portfolios FROM traders t LEFT JOIN followed_traders f ON f.trader_id=t.id WHERE t.id=$1`, [traderId])).rows[0];
     if (!t) throw new Error('trader not found');
     if (!this.ctx.invo) throw new Error('Invo is not connected');
     const items = (await this.ctx.invo.getUserPortfolios(t.invo_user_id)).filter(p => !p?.ownerId || p.ownerId === t.invo_user_id);
+    const fps = (await this.ctx.db.query(`SELECT * FROM followed_portfolios WHERE trader_id=$1`, [traderId])).rows;
+    const view = (fp: any) => fp && fp.status === 'active'
+      ? { following: true, followedAt: fp.followed_at, invoFollowStatus: fp.invo_follow_status as string | null, invoFollowError: fp.invo_follow_error as string | null, lastWatchedAt: fp.last_watched_at }
+      : { following: false, followedAt: null, invoFollowStatus: null, invoFollowError: null, lastWatchedAt: null };
     return {
-      selected: (t.copy_portfolio_ids ?? null) as string[] | null,
-      portfolios: items.map(p => ({
-        id: String(p.id), title: String(p.title ?? '').trim(), type: p.type ?? null,
-        openTrades: Array.isArray(p.openTrades?.assets) ? p.openTrades.assets.map(String) : [],
-        closedPositions: p.closedPositions ?? null, winRate: p.winRate ?? null, plSnapshot: p.plSnapshot ?? null,
-        avgHoldTimeSeconds: p.avgHoldTimeSeconds ?? null,
-      })),
+      followingTrader: t.status === 'active',
+      copyOtherPortfolios: t.copy_other_portfolios !== false,
+      portfolios: items.map(p => {
+        const assets: string[] = Array.isArray(p.openTrades?.assets) ? p.openTrades.assets.map(String) : [];
+        return {
+          id: String(p.id), title: String(p.title ?? '').trim(), type: p.type ?? null,
+          openTrades: assets, openCount: Number(p.openTrades?.count ?? assets.length) || 0,
+          closedPositions: p.closedPositions ?? null, winRate: p.winRate ?? null, plSnapshot: p.plSnapshot ?? null,
+          ...view(fps.find(f => f.portfolio_id === String(p.id))),
+        };
+      }),
+      // followed portfolios Invo no longer lists (deleted by the trader)
+      missing: fps.filter(f => f.status === 'active' && !items.some(p => String(p.id) === f.portfolio_id))
+        .map(f => ({ id: f.portfolio_id as string, title: f.title as string | null })),
     };
   }
 
-  async updateCopySettings(traderId: string, patch: { copyEnabled?: boolean; override?: unknown; copyPortfolioIds?: string[] | null }, actor: string) {
-    if (patch.copyPortfolioIds !== undefined) {
-      const ids = patch.copyPortfolioIds === null ? null : [...new Set(patch.copyPortfolioIds)];
-      if (ids && !ids.length) throw new Error('choose at least one portfolio, or copy all of them');
-      await this.ctx.db.query('UPDATE followed_traders SET copy_portfolio_ids=$2 WHERE trader_id=$1', [traderId, ids]);
+  /**
+   * Follow one of a followed trader's portfolios: it is read directly from Invo from now on, so its new
+   * trades are copied even when the trader never posts them (trades already open in it are not copied).
+   * Like following a trader, it is also followed on Invo; that part is best effort.
+   */
+  async followPortfolio(traderId: string, portfolioId: string, actor: string) {
+    const t = (await this.ctx.db.query(
+      `SELECT t.invo_user_id, t.username, f.status FROM traders t LEFT JOIN followed_traders f ON f.trader_id=t.id WHERE t.id=$1`, [traderId])).rows[0];
+    if (!t) throw new Error('trader not found');
+    if (t.status !== 'active') throw new Error('follow the trader before following their portfolios');
+    if (!this.ctx.invo) throw new Error('Invo is not connected');
+    const pf = (await this.ctx.invo.getUserPortfolios(t.invo_user_id))
+      .find(p => String(p?.id) === portfolioId && (!p.ownerId || p.ownerId === t.invo_user_id));
+    if (!pf) throw new Error('Invo does not list that portfolio for this trader');
+    const title = String(pf.title ?? '').trim() || 'portfolio';
+    const existing = (await this.ctx.db.query(`SELECT status FROM followed_portfolios WHERE portfolio_id=$1`, [portfolioId])).rows[0];
+    if (existing?.status === 'active') return { following: true, alreadyFollowing: true, title };
+    let invoStatus: 'ok' | 'failed' = 'ok';
+    let invoErr: string | null = null;
+    try { await this.ctx.invo.followPortfolio(portfolioId); } catch (e) { invoStatus = 'failed'; invoErr = errMsg(e); }
+    await this.ctx.db.query(
+      `INSERT INTO followed_portfolios(portfolio_id, trader_id, title, status, followed_at, invo_follow_status, invo_follow_error)
+       VALUES ($1,$2,$3,'active',now(),$4,$5)
+       ON CONFLICT (portfolio_id) DO UPDATE SET trader_id=$2, title=$3, status='active', followed_at=now(), unfollowed_at=NULL,
+         watch_baseline_at=NULL, last_watched_at=NULL, invo_follow_status=$4, invo_follow_error=$5`,
+      [portfolioId, traderId, title, invoStatus, invoErr]);
+    await this.ctx.events.audit(actor, 'portfolio.follow', portfolioId, { traderId, title, invoStatus });
+    await this.ctx.events.notify('trader_followed',
+      `📁 Now following ${traderLabel(t.username, t.invo_user_id)}'s portfolio "${title}". Its new trades are copied even when they are never posted; trades already open in it are not copied.`);
+    return { following: true, title, invoFollowStatus: invoStatus, invoError: invoErr };
+  }
+
+  /** Stop following a portfolio. Copies already open keep following their exits. */
+  async unfollowPortfolio(traderId: string, portfolioId: string, actor: string) {
+    const fp = (await this.ctx.db.query(`SELECT * FROM followed_portfolios WHERE portfolio_id=$1 AND trader_id=$2`, [portfolioId, traderId])).rows[0];
+    if (!fp || fp.status !== 'active') return { following: false, alreadyUnfollowed: true };
+    await this.ctx.db.query(
+      `UPDATE followed_portfolios SET status='unfollowed', unfollowed_at=now(), watch_baseline_at=NULL WHERE portfolio_id=$1`, [portfolioId]);
+    let invoStatus: string | null = fp.invo_follow_status;
+    if (fp.invo_follow_status === 'ok' && this.ctx.invo) {
+      try {
+        await this.ctx.invo.unfollowPortfolio(portfolioId);
+        invoStatus = 'not_required';
+        await this.ctx.db.query(`UPDATE followed_portfolios SET invo_follow_status='not_required', invo_follow_error=NULL WHERE portfolio_id=$1`, [portfolioId]);
+      } catch (e) {
+        await this.ctx.db.query(`UPDATE followed_portfolios SET invo_follow_error=$2 WHERE portfolio_id=$1`, [portfolioId, `unfollow on Invo failed: ${errMsg(e)}`]);
+        await this.ctx.events.system('invo_unfollow_failed', 'warn', `Unfollowing portfolio "${fp.title ?? portfolioId}" on Invo failed: ${errMsg(e)}`);
+      }
+    }
+    const open = Number((await this.ctx.db.query(
+      `SELECT COUNT(*) AS c FROM positions p JOIN source_positions sp ON sp.id=p.source_position_id
+        WHERE sp.portfolio_id=$1 AND p.status IN ('opening','open','closing','needs_review')`, [portfolioId])).rows[0].c);
+    await this.ctx.events.audit(actor, 'portfolio.unfollow', portfolioId, { traderId, title: fp.title, invoStatus });
+    return { following: false, title: fp.title as string | null, openCopies: open };
+  }
+
+  async updateCopySettings(traderId: string, patch: { copyEnabled?: boolean; override?: unknown; copyOtherPortfolios?: boolean }, actor: string) {
+    if (patch.copyOtherPortfolios !== undefined) {
+      await this.ctx.db.query('UPDATE followed_traders SET copy_other_portfolios=$2 WHERE trader_id=$1', [traderId, patch.copyOtherPortfolios]);
     }
     if (patch.override !== undefined) {
       const parsed = TraderOverride.safeParse(patch.override);

@@ -14,7 +14,7 @@ import { errMsg } from '../lib/util.js';
 export const COMMAND_KINDS = [
   'start_trading', 'pause_entries', 'resume', 'emergency_stop', 'close_position', 'run_discovery', 'follow', 'unfollow',
   'blacklist', 'unblacklist', 'reconcile_now', 'adopt_exchange_state', 'reset_paper', 'test_notification', 'reload_credentials',
-  'resolve_review', 'reset_drawdown_peak', 'preflight', 'lookup_trader', 'trader_portfolios', 'search_traders', 'invo_following',
+  'resolve_review', 'reset_drawdown_peak', 'preflight', 'lookup_trader', 'trader_portfolios', 'follow_portfolio', 'unfollow_portfolio', 'search_traders', 'invo_following',
 ] as const;
 export type CommandKind = typeof COMMAND_KINDS[number];
 
@@ -67,6 +67,10 @@ export async function runCommand(ctx: Ctx, kind: CommandKind, payload: any, acto
       return traders.search(String(payload?.query ?? ''));
     case 'trader_portfolios':
       return traders.portfolios(String(payload?.traderId ?? ''));
+    case 'follow_portfolio':
+      return traders.followPortfolio(String(payload?.traderId ?? ''), String(payload?.portfolioId ?? ''), actor);
+    case 'unfollow_portfolio':
+      return traders.unfollowPortfolio(String(payload?.traderId ?? ''), String(payload?.portfolioId ?? ''), actor);
     case 'lookup_trader': {
       const id = await traders.resolveId(String(payload?.invoUserId ?? '').trim());
       await traders.upsertTrader(id);

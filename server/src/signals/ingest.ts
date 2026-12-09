@@ -6,7 +6,7 @@ import { type ParsedFeedSignal, sourceEventKey } from '../invo/parse.js';
  * This single INSERT is the durability point — once committed, the signal survives restarts.
  */
 export async function insertSignal(
-  db: pg.Pool | pg.PoolClient, s: ParsedFeedSignal, origin: 'feed' | 'trade_poll' | 'backfill' | 'simulation' | 'reconcile',
+  db: pg.Pool | pg.PoolClient, s: ParsedFeedSignal, origin: 'feed' | 'trade_poll' | 'backfill' | 'simulation' | 'reconcile' | 'portfolio',
   initial: { status?: 'detected' | 'ignored'; reason?: string } = {},
 ): Promise<number | null> {
   const key = sourceEventKey(s);

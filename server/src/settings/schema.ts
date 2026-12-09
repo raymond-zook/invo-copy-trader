@@ -91,6 +91,8 @@ export const ExecutionSettings = z.object({
   sourceExitCheckIntervalSec: z.number().int().min(10).max(3600).default(60),
   /** how often to look for trades a followed trader opened without posting them (alert only) */
   unpostedTradeCheckIntervalSec: z.number().int().min(30).max(3600).default(60),
+  /** how often each followed portfolio's open trades are read from Invo (one request per portfolio) */
+  portfolioWatchIntervalSec: z.number().int().min(5).max(600).default(15),
   /** record copied positions on Invo (/dex/position/create|close). Live mode only. */
   invoRecordPositions: z.boolean().default(true),
   /** reconciliation tolerance as fraction of position size */

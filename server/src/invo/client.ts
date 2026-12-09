@@ -204,9 +204,26 @@ export class InvoClient {
     return Array.isArray(r?.portfolios) ? r.portfolios : [];
   }
 
+  /**
+   * The open trades in one portfolio, as Invo's app lists them when a portfolio is opened
+   * (request shape from app.invoapp.com/main.dart.js; reply observed 2026-12-09). Unlike the feed,
+   * this includes trades the trader never posted. Items have the feed's trade ("update") shape.
+   */
+  async getPortfolioInvestments(portfolioId: string, page = 1, size = 100): Promise<any[]> {
+    const path = '/v1_0/investments/get_investments';
+    const r: any = await this.post(path, { isOpen: true, params: { page, size }, portfolioId });
+    if (!r || typeof r !== 'object' || r.success === false || !('investmentsTicker' in r)) {
+      throw new InvoApiError(`Invo get_investments: unexpected reply${r?.error ? ` (${JSON.stringify(r.error).slice(0, 120)})` : ''}`, 200, path);
+    }
+    return Array.isArray(r.investmentsTicker) ? r.investmentsTicker : [];
+  }
+
   // ── Social ──
   followUser(userId: string) { return this.post('/v1_0/users/follow', { objectId: userId }); }
   unfollowUser(userId: string) { return this.post('/v1_0/users/unfollow', { objectId: userId }); }
+  /** Follow / unfollow one portfolio (request shape from Invo's web app: { objectId: portfolioId }). */
+  followPortfolio(portfolioId: string) { return this.post('/v1_0/portfolios/follow', { objectId: portfolioId }); }
+  unfollowPortfolio(portfolioId: string) { return this.post('/v1_0/portfolios/unfollow', { objectId: portfolioId }); }
 
   // ── Trading ──
   getTradeUpdates(investments: { baseShortId: string; mimicStartedAt: string }[]) {

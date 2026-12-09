@@ -211,14 +211,17 @@ export class SignalProcessor {
   }
 
   /**
-   * A trader can be limited to chosen portfolios (followed_traders.copy_portfolio_ids; NULL = all).
+   * Which of a trader's portfolios are copied: the portfolios you follow (followed_portfolios), plus,
+   * unless followed_traders.copy_other_portfolios is off, trades they post from any other portfolio.
    * Posts from deleted portfolios carry no portfolio, so it is looked up with /dex/trade, which
    * returns the trade's portfolioId. When it cannot be determined the trade is not copied.
    * Not notified: skipping a portfolio is the user's choice, and a martingale ladder would spam.
    */
   private async portfolioCheck(s: SignalRow, traderId: string, sourcePositionId: string): Promise<{ result: 'ok' } | { result: 'skip' | 'retry'; reason: string }> {
-    const sel: string[] | null = (await this.ctx.db.query(`SELECT copy_portfolio_ids FROM followed_traders WHERE trader_id=$1`, [traderId])).rows[0]?.copy_portfolio_ids ?? null;
-    if (!sel) return { result: 'ok' };
+    const other = (await this.ctx.db.query(`SELECT copy_other_portfolios FROM followed_traders WHERE trader_id=$1`, [traderId])).rows[0]?.copy_other_portfolios;
+    if (other !== false) return { result: 'ok' };
+    const sel: string[] = (await this.ctx.db.query(
+      `SELECT portfolio_id FROM followed_portfolios WHERE trader_id=$1 AND status='active'`, [traderId])).rows.map(r => r.portfolio_id);
     let pf = s.portfolio_id;
     if (!pf && this.ctx.invo && s.source_base_short_id) {
       try {
@@ -234,10 +237,10 @@ export class SignalProcessor {
         await this.ctx.db.query(`UPDATE source_positions SET portfolio_id=COALESCE(portfolio_id,$2) WHERE id=$1`, [sourcePositionId, pf]);
       }
     }
-    if (!pf) return { result: 'skip', reason: 'could not tell which portfolio this trade is in; this trader is limited to chosen portfolios' };
+    if (!pf) return { result: 'skip', reason: 'could not tell which portfolio this trade is in; only the portfolios you follow are copied for this trader' };
     if (sel.includes(pf)) return { result: 'ok' };
     const title = String(s.raw?.update?.portfolio?.title ?? '').trim();
-    return { result: 'skip', reason: `${title ? `portfolio "${title}"` : `a portfolio (${pf})`} is not one you chose to copy for this trader` };
+    return { result: 'skip', reason: `${title ? `portfolio "${title}"` : `a portfolio (${pf})`} is not one you follow for this trader` };
   }
 
   // ───────────────────────────── entries ─────────────────────────────

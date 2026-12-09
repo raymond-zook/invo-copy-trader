@@ -24,11 +24,13 @@
 
 | Module | Role |
 |---|---|
-| `invo/client.ts` | Client for reverse-engineered Invo endpoints only (refresh token, feed, portfolios, user search and lookup, follow and unfollow, `/dex/trade`, `/dex/position/create\|update\|close`, `/dex/mimic/copy`). Every request shape comes from the original code or from Invo's own web app. Refreshes the token proactively and once on a 401. |
+| `invo/client.ts` | Client for reverse-engineered Invo endpoints only (refresh token, feed, portfolios and their trades, user search and lookup, follow and unfollow of users and portfolios, `/dex/trade`, `/dex/position/create\|update\|close`, `/dex/mimic/copy`). Every request shape comes from the original code or from Invo's own web app. Refreshes the token proactively and once on a 401. |
 | `invo/parse.ts` | Feed post → normalized signal. Coin normalization (`-PERP`, `k` prefixes). Builds the `source_event_key`. |
 | `signals/monitor.ts` | Polls the feed. On first run it records a baseline (history is never replayed). Pages back to fill gaps. Inserts signals idempotently (`ON CONFLICT DO NOTHING`). |
 | `signals/processor.ts` | The signal state machine. Classifies each event against the stored source position (open / increase / reduce / close), then sizes it, risk-checks it and executes it. |
 | `signals/source-exits.ts` | Cross-checks open source positions through `/dex/trade`, to catch closes that never reached the feed. |
+| `signals/portfolio-watch.ts` | Reads each followed portfolio's open trades (`investments/get_investments`). Trades the bot has no record of become signals with origin `portfolio` (the first read is a baseline), so unposted trades are copied; size changes become updates; a trade leaving the list triggers the exit check. |
+| `signals/unposted.ts` | Alerts for unposted trades in portfolios you do not follow: a change in the portfolio summary triggers a read of the full trade list, and only trades opened since the previous check are reported. |
 | `copy/sizing.ts`, `copy/leverage.ts` | Pure functions for the four sizing modes and the leverage policy. Each step is recorded for the UI. |
 | `risk/engine.ts`, `risk/metrics.ts` | Pure pre-trade checks; daily loss, drawdown and exposure. |
 | `execution/executor.ts` | Persists the order (cloid) → submits → confirms by cloid → records fills. Resolves ambiguous outcomes. Never retries blindly. |
@@ -148,7 +150,8 @@ liquidates on its mark price; paper uses the mid.
 
 - **Users and config:** `users`, `sessions`, `settings` (one JSON row per section, validated by
   zod), `authentication_credentials` (encrypted), `worker_state`.
-- **Traders:** `traders`, `followed_traders`, `blacklisted_traders`, `discovery_runs`.
+- **Traders:** `traders`, `followed_traders` (with `copy_other_portfolios`), `followed_portfolios`
+  (portfolios read directly, with their follow time and baseline), `blacklisted_traders`, `discovery_runs`.
 - **Signals:** `source_positions` (the trader's position, keyed by Invo `baseId`), `signals`,
   `signal_events`, `copy_decisions`.
 - **Copies:** `positions` (our copies, with all source identifiers: `portfolio_id`, `base_id`,

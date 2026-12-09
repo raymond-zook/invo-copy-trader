@@ -89,16 +89,20 @@ describe('API behaviour', () => {
     expect(JSON.parse(u.body).status).toBe('done');
     expect(JSON.parse((await app.inject({ method: 'GET', url: '/api/traders?filter=followed', headers: H() })).body)).toHaveLength(0);
   });
-  it('a trader can be limited to chosen portfolios (and back to all)', async () => {
+  it('a followed trader\'s portfolios can be followed and unfollowed, and other portfolios turned off', async () => {
+    t.invo.portfolios = [{ id: 'pf-1', ownerId: 'alice-123', title: 'Main', openTrades: { count: 0, assets: [] } }];
     await withWorker(app.inject({ method: 'POST', url: '/api/traders/follow', headers: H(), payload: { invoUserId: 'alice-123' } }));
     const id = JSON.parse((await app.inject({ method: 'GET', url: '/api/traders?filter=followed', headers: H() })).body)[0].id;
-    const set = (copyPortfolioIds: unknown) => app.inject({ method: 'PATCH', url: `/api/traders/${id}/settings`, headers: H(), payload: { copyPortfolioIds } });
-    expect((await set([])).statusCode).toBe(400);
-    expect((await set(['pf-1', 'pf-1', 'pf-2'])).statusCode).toBe(200);
-    const get = async () => JSON.parse((await app.inject({ method: 'GET', url: `/api/traders/${id}`, headers: H() })).body).trader.copy_portfolio_ids;
-    expect(await get()).toEqual(['pf-1', 'pf-2']);
-    expect((await set(null)).statusCode).toBe(200);
-    expect(await get()).toBeNull();
+    expect((await app.inject({ method: 'POST', url: `/api/traders/${id}/portfolios/bad%20id/follow`, headers: H(), payload: {} })).statusCode).toBe(400);
+    const f = JSON.parse((await withWorker(app.inject({ method: 'POST', url: `/api/traders/${id}/portfolios/pf-1/follow`, headers: H(), payload: {} }))).body);
+    expect(f).toMatchObject({ status: 'done', result: { following: true, title: 'Main' } });
+    const get = async () => JSON.parse((await app.inject({ method: 'GET', url: `/api/traders/${id}`, headers: H() })).body).trader;
+    expect((await get()).followed_portfolios).toEqual([{ id: 'pf-1', title: 'Main' }]);
+    expect((await app.inject({ method: 'PATCH', url: `/api/traders/${id}/settings`, headers: H(), payload: { copyOtherPortfolios: false } })).statusCode).toBe(200);
+    expect((await get()).copy_other_portfolios).toBe(false);
+    const u = JSON.parse((await withWorker(app.inject({ method: 'POST', url: `/api/traders/${id}/portfolios/pf-1/unfollow`, headers: H(), payload: {} }))).body);
+    expect(u).toMatchObject({ status: 'done', result: { following: false } });
+    expect((await get()).followed_portfolios).toEqual([]);
   });
   it('emergency stop requires explicit confirmation', async () => {
     const r = await app.inject({ method: 'POST', url: '/api/control/emergency-stop', headers: H(), payload: {} });

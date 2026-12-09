@@ -25,6 +25,10 @@ export class FakeInvo {
   tradeStatus: Record<string, any> = {};
   /** baseShortId → portfolio id, as /dex/trade reports it (even when the post omits the portfolio) */
   tradePortfolio: Record<string, string> = {};
+  /** portfolio id → its trades, open and closed (what investments/get_investments lists), posted or not */
+  investments = new Map<string, any[]>();
+  /** portfolio follows made on "Invo" */
+  followedPortfolios = new Set<string>();
   calls: { path: string; body: any }[] = [];
   refreshCalls = 0;
   failPaths = new Map<string, number>(); // path → HTTP status to return
@@ -82,6 +86,14 @@ export class FakeInvo {
         return json({ portfolios: this.portfolios.filter(p => p.ownerId === body.userId).map(strip) });
       }
       case '/v1_0/users/follow': case '/v1_0/users/unfollow': return json({ success: true });
+      case '/v1_0/portfolios/follow': this.followedPortfolios.add(body.objectId); return json({ success: true });
+      case '/v1_0/portfolios/unfollow': this.followedPortfolios.delete(body.objectId); return json({ success: true });
+      // real reply (observed 2026-12-09): { success, error, investmentsTicker: [...trades...], investmentsBusiness, ... }
+      case '/v1_0/investments/get_investments': {
+        const { page, size } = body.params;
+        const list = (this.investments.get(body.portfolioId) ?? []).filter(i => i.isOpen === body.isOpen);
+        return json({ success: true, error: null, investmentsTicker: list.slice((page - 1) * size, page * size), investmentsBusiness: null, investmentsMaterial: null, investmentsProperty: null });
+      }
       // Reply shapes as Invo's web app parses them: { positionRecordId, eventId, cloids, oids } / { status }.
       case '/dex/position/create': return json(this.record(`rec${++this.seq}`, [body.submission]));
       case '/dex/position/update': return json(this.record(body.baseShortId ?? 'rec?', body.submissions));
@@ -115,6 +127,13 @@ export class FakeInvo {
     const owner = { id: u.trader ?? 'trader1', username: u.trader ?? 'trader1' };
     const pfId = u.portfolio ?? `pf-${owner.id}`;
     this.tradePortfolio[`src-${u.baseId}`] = pfId;
+    // the trade also shows in its portfolio's trade list (first post of a trade creates it there)
+    if (u.open !== false && !this.findInvestment(u.baseId)) {
+      this.invest({ trader: owner.id, portfolio: pfId, portfolioTitle: u.portfolioTitle, baseId: u.baseId, coin: u.coin, long: u.long, lev: u.lev, entry: u.entry, size: u.size ?? 1, at: u.at });
+    } else if (u.open === false) {
+      const inv = this.findInvestment(u.baseId);
+      if (inv) Object.assign(inv, { isOpen: false, closingPrice: u.closing ?? 141 });
+    }
     this.feed.unshift({
       id, createdAt: (u.at ?? new Date()).toISOString(), owner,
       update: {
@@ -136,5 +155,45 @@ export class FakeInvo {
     const post = this.feed.find(p => p.update?.baseId === baseId);
     if (!post) throw new Error(`no post for ${baseId}`);
     Object.assign(post.update, { isOpen: false, closingPrice: closing, closedAt: at.toISOString() });
+    const inv = this.findInvestment(baseId);
+    if (inv) Object.assign(inv, { isOpen: false, closingPrice: closing, closedAt: at.toISOString() });
+  }
+
+  findInvestment(baseId: string): any | null {
+    for (const list of this.investments.values()) { const i = list.find(x => x.baseId === baseId); if (i) return i; }
+    return null;
+  }
+
+  /**
+   * A trade in a portfolio WITHOUT a feed post (Invo notifies the trader's followers, but the feed has
+   * nothing). Only investments/get_investments shows it.
+   */
+  invest(u: { trader?: string; portfolio?: string; portfolioTitle?: string; baseId: string; coin?: string; long?: boolean; lev?: number; entry?: number; size?: number; at?: Date }) {
+    const owner = { id: u.trader ?? 'trader1', username: u.trader ?? 'trader1' };
+    const pfId = u.portfolio ?? `pf-${owner.id}`;
+    const at = (u.at ?? new Date()).toISOString();
+    const inv = {
+      id: `inv-${u.baseId}`, baseId: u.baseId, baseShortId: `src-${u.baseId}`, ticker: u.coin ?? 'SOL', name: u.coin ?? 'SOL',
+      directionLong: u.long ?? true, leverage: u.lev ?? 5, entryPrice: u.entry ?? 140, entrySize: u.size ?? 1, isOpen: true,
+      verifiedTrade: true, createdAt: at, updatedAt: at, owner, portfolio: { id: pfId, ...(u.portfolioTitle ? { title: u.portfolioTitle } : {}) },
+    };
+    this.tradePortfolio[inv.baseShortId] = pfId;
+    this.investments.set(pfId, [...(this.investments.get(pfId) ?? []), inv]);
+    return inv;
+  }
+
+  /** Change a trade's size in place (as Invo shows after the trader adds to it), with no post. */
+  resizeInvestment(baseId: string, size: number, at = new Date()) {
+    const inv = this.findInvestment(baseId);
+    if (!inv) throw new Error(`no trade ${baseId}`);
+    Object.assign(inv, { entrySize: size, updatedAt: at.toISOString() });
+  }
+
+  /** Close a trade that was never posted: it leaves its portfolio's open list and /dex/trade reports the close. */
+  closeInvestment(baseId: string, closing = 141, at = new Date()) {
+    const inv = this.findInvestment(baseId);
+    if (!inv) throw new Error(`no trade ${baseId}`);
+    Object.assign(inv, { isOpen: false, closingPrice: closing, closedAt: at.toISOString() });
+    this.tradeStatus[inv.baseShortId] = { isOpen: false, closingPrice: closing };
   }
 }

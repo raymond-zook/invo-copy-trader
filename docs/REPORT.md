@@ -139,6 +139,10 @@ Other verification performed:
     GET for the signed-in account), `/v1_0/users/get_following`, `/v1_0/portfolios/v2/get_users_portfolios`. These were not invented: their request shapes come
     from Invo's own web app (`app.invoapp.com/main.dart.js`), and each was verified against the live
     API with a real account (read-only calls).
+  - Added for following portfolios: `/v1_0/investments/get_investments` (a portfolio's trades; request
+    shape from Invo's web app, verified live with a read-only call) and `/v1_0/portfolios/follow`,
+    `/v1_0/portfolios/unfollow` (`{objectId}`, the same shape as following a user; taken from Invo's
+    web app, not called during development).
   - Headers `x-app-version: 0.0.75` and `x-platform: web`.
   - Invo may change any of these without notice.
 - **Hyperliquid:** `POST /info` (meta, allMids, clearinghouseState, orderStatus, userFillsByTime,

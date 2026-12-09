@@ -160,7 +160,9 @@ export async function buildApp({ db, env }: ApiDeps): Promise<{ app: FastifyInst
     const { id } = z.object({ id: uuid }).parse(req.params);
     const t = (await db.query(
       `SELECT t.*, f.source AS follow_source, f.status AS follow_status, f.copy_enabled, f.settings_override, f.followed_at, f.unfollowed_at,
-              f.unfollow_policy, f.invo_follow_status, f.invo_follow_error, f.copy_portfolio_ids, b.reason AS blacklist_reason
+              f.unfollow_policy, f.invo_follow_status, f.invo_follow_error, f.copy_other_portfolios, b.reason AS blacklist_reason,
+              (SELECT COALESCE(json_agg(json_build_object('id', fp.portfolio_id, 'title', fp.title) ORDER BY fp.followed_at), '[]'::json)
+                 FROM followed_portfolios fp WHERE fp.trader_id=t.id AND fp.status='active') AS followed_portfolios
          FROM traders t LEFT JOIN followed_traders f ON f.trader_id=t.id LEFT JOIN blacklisted_traders b ON b.trader_id=t.id WHERE t.id=$1`, [id])).rows[0];
     if (!t) return reply.code(404).send({ error: 'not found' });
     const copies = (await db.query(`SELECT * FROM positions WHERE trader_id=$1 ORDER BY opened_at DESC LIMIT 200`, [id])).rows;
@@ -203,12 +205,22 @@ export async function buildApp({ db, env }: ApiDeps): Promise<{ app: FastifyInst
   app.delete('/api/traders/:id/blacklist', async req => cmd(req, 'unblacklist', { traderId: z.object({ id: uuid }).parse(req.params).id }));
   // The trader's Invo portfolios and which are copied (read-only on Invo; via the worker's session).
   app.get('/api/traders/:id/portfolios', async req => dispatch(db, 'trader_portfolios', { traderId: z.object({ id: uuid }).parse(req.params).id }, actor(req), 20_000));
+  // Follow / unfollow one of a followed trader's portfolios (also on Invo, like following a trader).
+  const portfolioParams = z.object({ id: uuid, portfolioId: z.string().trim().regex(/^[A-Za-z0-9-]{1,64}$/, 'invalid portfolio id') });
+  app.post('/api/traders/:id/portfolios/:portfolioId/follow', async req => {
+    const p = portfolioParams.parse(req.params);
+    return cmd(req, 'follow_portfolio', { traderId: p.id, portfolioId: p.portfolioId }, 20_000);
+  });
+  app.post('/api/traders/:id/portfolios/:portfolioId/unfollow', async req => {
+    const p = portfolioParams.parse(req.params);
+    return cmd(req, 'unfollow_portfolio', { traderId: p.id, portfolioId: p.portfolioId }, 20_000);
+  });
   app.patch('/api/traders/:id/settings', async (req, reply) => {
     const { id } = z.object({ id: uuid }).parse(req.params);
     const b = z.object({
       copyEnabled: z.boolean().optional(), override: z.record(z.string(), z.unknown()).optional(),
-      // null = copy every portfolio
-      copyPortfolioIds: z.array(z.string().trim().min(1).max(64)).min(1, 'choose at least one portfolio, or copy all of them').max(50).nullable().optional(),
+      // copy trades the trader posts from portfolios you do not follow (default true)
+      copyOtherPortfolios: z.boolean().optional(),
     }).parse(req.body);
     const { TraderOverride } = await import('../settings/schema.js');
     if (b.override) {
@@ -217,7 +229,7 @@ export async function buildApp({ db, env }: ApiDeps): Promise<{ app: FastifyInst
       await db.query('UPDATE followed_traders SET settings_override=$2 WHERE trader_id=$1', [id, JSON.stringify(p.data)]);
     }
     if (b.copyEnabled !== undefined) await db.query('UPDATE followed_traders SET copy_enabled=$2 WHERE trader_id=$1', [id, b.copyEnabled]);
-    if (b.copyPortfolioIds !== undefined) await db.query('UPDATE followed_traders SET copy_portfolio_ids=$2 WHERE trader_id=$1', [id, b.copyPortfolioIds === null ? null : [...new Set(b.copyPortfolioIds)]]);
+    if (b.copyOtherPortfolios !== undefined) await db.query('UPDATE followed_traders SET copy_other_portfolios=$2 WHERE trader_id=$1', [id, b.copyOtherPortfolios]);
     await events.audit(actor(req), 'trader.settings', id, b, req.ip);
     return { ok: true };
   });
