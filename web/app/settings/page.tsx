@@ -65,7 +65,7 @@ const SPECS: Record<string, { title: string; fields: F[] }> = {
       { k: 'syncIntervalSec', label: 'Position reconciliation interval (s)', type: 'number', min: 5, max: 3600, int: true },
       { k: 'sourceExitCheckIntervalSec', label: 'Source exit check interval (s)', type: 'number', min: 10, max: 3600, int: true },
       { k: 'reconcileTolerancePct', label: 'Reconciliation tolerance %', type: 'number', min: 0, max: 50 },
-      { k: 'invoRecordPositions', label: 'Record copied positions on Invo (live)', type: 'bool' },
+      { k: 'invoRecordPositions', label: 'Report copies to Invo and pay Invo\'s fee (live)', type: 'bool', hint: 'On: each copy shows in your Invo portfolio, and orders carry Invo\'s 0.035% builder fee. Off: nothing is reported to Invo and no Invo fee is added. Telegram alerts and automatic closes work either way.' },
     ],
   },
   discovery: {

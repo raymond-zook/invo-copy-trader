@@ -33,8 +33,8 @@ Two options:
 - **Reuse Invo's agent.** In F12 go to **Application → IndexedDB → `invo_hl_agents` → `agents`
   → `current`** and copy `privateKey`. Invo authorizes this key for your account.
 - **Create your own API wallet.** On app.hyperliquid.xyz go to **More → API → Generate**, then
-  authorize it. Approve Invo's builder fee in the Invo app, or set
-  `HL_BUILDER_FEE_TENTHS_BPS=0`.
+  authorize it. Approve Invo's builder fee in the Invo app, or turn off **Settings → Execution →
+  Report copies to Invo** (orders then carry no Invo fee), or set `HL_BUILDER_FEE_TENTHS_BPS=0`.
 
 An agent key can trade but **cannot withdraw**. Never paste your main wallet's private key.
 
@@ -44,7 +44,7 @@ The wallet address is your *master* account address, not the agent's address.
 - the network is reachable
 - the account is readable
 - the agent key is valid
-- the builder fee approval is at least the configured fee
+- the builder fee approval is at least the configured fee (skipped when reporting to Invo is off: no fee is attached)
 
 ## Testnet rehearsal
 

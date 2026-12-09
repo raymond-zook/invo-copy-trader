@@ -38,6 +38,8 @@ export interface OrderRequest {
   reduceOnly: boolean;
   tif: 'Ioc' | 'Gtc';
   cloid: string;             // 0x + 32 hex, persisted before submission
+  /** Attach Invo's builder fee (if one is configured). Tied to the "report copies to Invo" setting; default true. */
+  builderFee?: boolean;
 }
 
 export type OrderOutcome = 'filled' | 'partially_filled' | 'resting' | 'rejected' | 'unknown';

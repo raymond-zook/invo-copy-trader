@@ -238,4 +238,15 @@ describe('copy lifecycle (paper, full pipeline)', () => {
     expect((await msgs('trade_rejected'))[0]).toMatch(/^⛔ Not copied: @trader1 LONG ETH — signal is \d+s old/);
     expect((await msgs('position_closed'))[0]).toMatch(/^🏁 Closed your copy of @trader1: LONG SOL \(trader closed\) @ /);
   });
+  it('paper: Invo\'s builder fee is charged only while reporting to Invo is on', async () => {
+    t.invo.post({ baseId: 'f1' });
+    await cycle(t);
+    await t.ctx.settings.update('execution', { invoRecordPositions: false }, 'test');
+    t.invo.post({ baseId: 'f2', coin: 'ETH', entry: 3500 });
+    await cycle(t);
+    const os = (await orders(t)).filter(o => o.purpose === 'open');
+    const rate = (o: any) => Number(o.fee) / (Number(o.filled_size) * Number(o.avg_fill_price));
+    expect(rate(os[0])).toBeCloseTo(0.00045 + 0.000035, 9); // taker + Invo
+    expect(rate(os[1])).toBeCloseTo(0.00045, 9);            // taker only
+  });
 });

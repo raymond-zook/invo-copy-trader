@@ -97,7 +97,10 @@ export async function livePreflight(ctx: Ctx): Promise<{ ok: boolean; checks: { 
     checks.push({ name: 'account_readable', ok: true, detail: `equity $${acct.equity.toFixed(2)}, available $${acct.available.toFixed(2)}` });
     checks.push({ name: 'account_funded', ok: acct.equity >= 10, detail: acct.equity >= 10 ? 'funded' : 'equity below $10' });
   } catch (e) { checks.push({ name: 'account_readable', ok: false, detail: (e as Error).message }); }
-  if (ctx.env.HL_BUILDER_ADDRESS && ctx.env.HL_BUILDER_FEE_TENTHS_BPS > 0) {
+  const reporting = (await ctx.settings.getAll()).execution.invoRecordPositions;
+  if (!reporting) {
+    checks.push({ name: 'builder_fee_approved', ok: true, detail: 'not needed: reporting to Invo is off, so orders carry no Invo builder fee' });
+  } else if (ctx.env.HL_BUILDER_ADDRESS && ctx.env.HL_BUILDER_FEE_TENTHS_BPS > 0) {
     try {
       const max = await live.info.maxBuilderFee(live.walletAddress, ctx.env.HL_BUILDER_ADDRESS);
       const ok = max >= ctx.env.HL_BUILDER_FEE_TENTHS_BPS;

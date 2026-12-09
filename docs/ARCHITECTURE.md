@@ -114,6 +114,7 @@ Guarantees:
   outright rejection (4xx) of `/dex/mimic/copy` falls back to `/dex/position/update`.
 - Changes and closes are reported only for copies whose open Invo accepted.
 - Nothing is sent in paper mode, or when `execution.invoRecordPositions` is off.
+- Invo's builder fee follows the same switch: with reporting off, orders carry no `builder` field.
 - Every request and Invo's answer is kept in `invo_reports` and shown on the position page.
 
 ## Paper liquidations

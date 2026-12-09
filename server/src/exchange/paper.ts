@@ -166,7 +166,7 @@ export class PaperExchange implements ExchangeAdapter {
       const levRow = (await c.query('SELECT leverage FROM paper_leverage WHERE coin=$1', [req.coin])).rows[0];
       const lev = posRow ? n(posRow.leverage)! : levRow ? n(levRow.leverage)! : 1;
       const notional = fillSz * px;
-      const fee = notional * (this.opts.takerFeeRate + this.opts.builderFeeRate);
+      const fee = notional * (this.opts.takerFeeRate + (req.builderFee === false ? 0 : this.opts.builderFeeRate));
 
       // margin check for risk-increasing part
       if (!req.reduceOnly && (szi === 0 || Math.sign(szi) === signed)) {

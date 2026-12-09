@@ -37,7 +37,8 @@ original audit is in [AUDIT.md](AUDIT.md).
 - **Hyperliquid signer.** Self-contained, and byte-identical to the SDK in tests. This removes
   the SDK's hidden `setReferrer` call.
 - **Builder fee.** The fee is attached correctly as 35 tenths of a basis point (0.035%). The
-  original README claimed 0.35%. The live preflight checks `maxBuilderFee`.
+  original README claimed 0.35%. The live preflight checks `maxBuilderFee`. The fee is tied to the
+  "report copies to Invo" setting: when reporting is off, orders carry no builder fee.
 - **Invo recording.** Copies are reported to Invo the way Invo's own web app reports a Mimic:
   - opens via `/dex/position/create`, with the real `mimicMeta`;
   - increases and reductions via `/dex/mimic/copy`, linked to the trader's update, falling back to

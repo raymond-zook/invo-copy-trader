@@ -91,7 +91,7 @@ export class Executor {
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'submitting',$12,$13,$14,now()) RETURNING id`,
           [cloid, intent.mode, intent.positionId, intent.signalId, intent.purpose, intent.coin, intent.isBuy ? 'buy' : 'sell',
             sizeStr, limitPx, intent.reduceOnly, intent.leverage, attempt, parent,
-            JSON.stringify({ coin: intent.coin, isBuy: intent.isBuy, size: sizeStr, limitPx, reduceOnly: intent.reduceOnly, tif: 'Ioc', cloid, mid })],
+            JSON.stringify({ coin: intent.coin, isBuy: intent.isBuy, size: sizeStr, limitPx, reduceOnly: intent.reduceOnly, tif: 'Ioc', cloid, mid, builderFee: exec.invoRecordPositions })],
         )).rows[0].id;
       } catch (e: any) {
         if (e?.code === '23505' && String(e?.constraint ?? '').includes('inflight_close')) {
@@ -104,7 +104,8 @@ export class Executor {
 
       let res: OrderResult;
       try {
-        res = await ex.placeOrder({ coin: intent.coin, isBuy: intent.isBuy, size: sizeStr, limitPx, reduceOnly: intent.reduceOnly, tif: 'Ioc', cloid });
+        // Invo's builder fee is paid only while copies are reported to Invo (same switch)
+        res = await ex.placeOrder({ coin: intent.coin, isBuy: intent.isBuy, size: sizeStr, limitPx, reduceOnly: intent.reduceOnly, tif: 'Ioc', cloid, builderFee: exec.invoRecordPositions });
       } catch (e) {
         res = { outcome: 'unknown', filledSize: 0, avgPx: null, oid: null, error: errMsg(e), ambiguous: true, raw: null };
       }

@@ -196,6 +196,22 @@ describe('LIVE-mode pipeline end to end (fake HL + fake Invo)', () => {
     await cycle(t);
     expect(hl.positions.size).toBe(0);
     expect(t.invo.calls.filter(c => /^\/dex\/(position|mimic)/.test(c.path))).toHaveLength(0);
+    // ...and no order carries Invo's builder fee
+    const sent = hl.received.filter(r => r.action.type === 'order');
+    expect(sent.length).toBeGreaterThanOrEqual(3);
+    expect(sent.every(r => !('builder' in r.action))).toBe(true);
+  });
+
+  it('turning reporting back on puts Invo\'s builder fee back on the next order', async () => {
+    await t.ctx.settings.update('execution', { invoRecordPositions: false }, 'test');
+    t.invo.post({ baseId: 'base-123', size: 1 });
+    await cycle(t);
+    await t.ctx.settings.update('execution', { invoRecordPositions: true }, 'test');
+    t.invo.post({ baseId: 'base-123', open: false });
+    await cycle(t);
+    const [open, close] = hl.received.filter(r => r.action.type === 'order');
+    expect('builder' in open.action).toBe(false);
+    expect(close.action.builder).toEqual({ b: '0x557edb253b1d7ed5f15b248a5a3fd919fa5d3c81', f: 35 });
   });
 
   it('live preflight verifies builder-fee approval', async () => {
@@ -203,6 +219,14 @@ describe('LIVE-mode pipeline end to end (fake HL + fake Invo)', () => {
     const pf = await livePreflight(t.ctx);
     expect(pf.ok).toBe(false);
     expect(pf.checks.find(c => c.name === 'builder_fee_approved')?.ok).toBe(false);
+  });
+
+  it('live preflight does not require builder-fee approval when reporting to Invo is off', async () => {
+    hl.maxBuilderFee = 0;
+    await t.ctx.settings.update('execution', { invoRecordPositions: false }, 'test');
+    const c = (await livePreflight(t.ctx)).checks.find(x => x.name === 'builder_fee_approved')!;
+    expect(c.ok).toBe(true);
+    expect(c.detail).toMatch(/not needed/);
   });
 
   it('live trading without explicit confirmation never sends orders', async () => {

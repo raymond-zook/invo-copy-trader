@@ -191,7 +191,7 @@ export class HyperliquidLive implements ExchangeAdapter {
   async placeOrder(req: OrderRequest): Promise<OrderResult> {
     const a = await this.getAsset(req.coin);
     const wire = orderWire({ asset: a.index, isBuy: req.isBuy, px: req.limitPx, sz: req.size, reduceOnly: req.reduceOnly, tif: req.tif, cloid: req.cloid });
-    const builder = this.opts.builder && this.opts.builder.address && this.opts.builder.feeTenthsBps > 0 ? this.opts.builder : undefined;
+    const builder = req.builderFee !== false && this.opts.builder && this.opts.builder.address && this.opts.builder.feeTenthsBps > 0 ? this.opts.builder : undefined;
     const action = orderAction([wire], builder);
     const sent = { action, nonce: this.nonce() };
     let body: any;

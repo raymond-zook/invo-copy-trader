@@ -19,7 +19,7 @@ There are two layers of configuration:
 | `SESSION_TTL_HOURS` | 168 | Dashboard session lifetime. |
 | `HL_NETWORK` | `mainnet` | Network for **live** trading (`testnet` for rehearsal). Paper always uses mainnet prices. |
 | `HL_BUILDER_ADDRESS` | Invo builder | Builder fee recipient attached to orders. |
-| `HL_BUILDER_FEE_TENTHS_BPS` | 35 | 35 = 0.035%. Unit is tenths of a basis point. `0` disables it. The preflight checks your approved max. |
+| `HL_BUILDER_FEE_TENTHS_BPS` | 35 | 35 = 0.035%. Unit is tenths of a basis point. Attached only while `execution.invoRecordPositions` is on; `0` disables it entirely. The preflight checks your approved max (only when reporting is on). |
 | `INVO_REFRESH_TOKEN`, `HL_AGENT_KEY`, `WALLET_ADDRESS`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | empty | Optional bootstrap. They are copied **encrypted** into the DB on start, and it is better to enter them in the dashboard instead. |
 | `LOG_LEVEL` | info | Secrets are redacted from logs. |
 | `INVO_API_BASE` / `INVO_APP_VERSION` | api.invoapp.com / 0.0.75 | Invo rejects unknown app versions. Bump this if Invo updates. |
@@ -69,7 +69,7 @@ assets, and copy increases/reductions.
 | `minTradeUsd` | 11 | Hyperliquid's minimum is $10 of notional. |
 | `feedPollIntervalSec` / `syncIntervalSec` / `sourceExitCheckIntervalSec` | 5 / 30 / 60 | |
 | `reconcileTolerancePct` | 2 | |
-| `invoRecordPositions` | true | Live only: report copies to Invo (open, increase, reduce, close) the way Invo's Mimic does, so they show in your Invo portfolio. Off = nothing is reported. Does **not** affect Invo's builder fee, which is part of each Hyperliquid order (`HL_BUILDER_*` in `.env`). |
+| `invoRecordPositions` | true | Live only. **On:** copies are reported to Invo (open, increase, reduce, close) the way Invo's Mimic does, so they show in your Invo portfolio, and every order carries Invo's builder fee (`HL_BUILDER_*`). **Off:** nothing is reported and orders carry **no** builder fee (paper mode charges it the same way). Read for each execution, so a change applies from the next order. Telegram alerts and automatic closes work either way. |
 
 ## Discovery settings
 
