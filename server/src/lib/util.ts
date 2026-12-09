@@ -65,3 +65,9 @@ export function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promis
 export class TimeoutError extends Error {
   override name = 'TimeoutError';
 }
+
+/** "@username" for messages; falls back to a short id when Invo gave no username. */
+export function traderLabel(username: string | null | undefined, invoUserId: string | null | undefined): string {
+  if (username) return `@${username}`;
+  return invoUserId ? `trader ${invoUserId.slice(0, 8)}…` : 'unknown trader';
+}

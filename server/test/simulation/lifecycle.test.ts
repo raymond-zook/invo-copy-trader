@@ -225,4 +225,16 @@ describe('copy lifecycle (paper, full pipeline)', () => {
       '🔴 CLOSED: trader1 closed LONG SOL @ 151.5 (entry 140)',
     ]);
   });
+  it('rejected / copied / closed alerts name the trader by username', async () => {
+    const msgs = async (kind: string) => (await t.db.query(`SELECT message FROM notifications WHERE kind=$1 ORDER BY id`, [kind])).rows.map(r => r.message);
+    t.invo.post({ baseId: 'u1', coin: 'SOL', long: true, lev: 5, entry: 140 });
+    await cycle(t);
+    t.invo.post({ baseId: 'u2', coin: 'ETH', long: true, lev: 3, entry: 3500, at: new Date(Date.now() - 3600_000) }); // stale → rejected
+    await cycle(t);
+    t.invo.post({ baseId: 'u1', coin: 'SOL', long: true, lev: 5, entry: 140, open: false, closing: 142 });
+    await cycle(t);
+    expect((await msgs('trade_copied'))[0]).toMatch(/^✅ Copied @trader1: open LONG SOL /);
+    expect((await msgs('trade_rejected'))[0]).toMatch(/^⛔ Not copied: @trader1 LONG ETH — signal is \d+s old/);
+    expect((await msgs('position_closed'))[0]).toMatch(/^🏁 Closed your copy of @trader1: LONG SOL \(trader closed\) @ /);
+  });
 });

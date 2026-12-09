@@ -132,6 +132,13 @@ describe('Invo follow / discovery integration (fake Invo HTTP)', () => {
     expect(t.invo.calls.filter(c => c.path === '/v1_0/users/follow')).toHaveLength(1);
     expect((await t.db.query(`SELECT count(*)::int c FROM notifications WHERE kind='trader_followed'`)).rows[0].c).toBe(1);
   });
+  it('the "now following" alert shows the username even when following by id', async () => {
+    t.invo.identityUsers = false;
+    t.invo.users = [{ id: '0fd9eec9-f734-4d3d-9c57-609b0970ca5a', username: 'bundftd' }];
+    await new TraderService(t.ctx).follow('0fd9eec9-f734-4d3d-9c57-609b0970ca5a', 'manual', 'test');
+    const msgs = (await t.db.query(`SELECT message FROM notifications WHERE kind='trader_followed'`)).rows.map(r => r.message);
+    expect(msgs).toEqual(['👤 Now following @bundftd']);
+  });
   it('discovery scores and stores candidates, auto-follows within limits, skips blacklisted', async () => {
     const mk = (id: string, wr: number) => ({ id: `pf-${id}`, ownerId: id, owner: { username: id }, closedPositions: 200, wonPositions: 180, lostPositions: 20, winRate: wr, percentChange: 1000, liquidated: false, createdAt: '2025-01-01T00:00:00Z' });
     t.invo.portfolios = [mk('user-a', 90), mk('user-b', 85), mk('user-c', 50), mk('user-d', 95)];

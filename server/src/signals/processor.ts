@@ -10,7 +10,7 @@ import { activePositions, closeOrReduce, computeExposure, mapPosition, markClose
 import { recordCloseOnInvo, recordOpenOnInvo } from '../positions/invo-record.js';
 import { TraderOverride, type AllSettings } from '../settings/schema.js';
 import type { AccountState, AssetMeta, TradingMode } from '../exchange/types.js';
-import { errMsg, fmtNum } from '../lib/util.js';
+import { errMsg, fmtNum, traderLabel } from '../lib/util.js';
 
 export type SignalStatus = 'detected' | 'processing' | 'accepted' | 'rejected' | 'executed' | 'partially_executed' | 'failed' | 'needs_review' | 'ignored';
 
@@ -103,7 +103,16 @@ export class SignalProcessor {
     await this.decide(s.id, { decision: 'reject', reasons, ...extra });
     await this.finish(s.id, 'rejected', reasons.join('; '));
     if (extra.riskChecks) await this.ctx.events.risk('signal_rejected', 'info', `Signal ${s.id} ${s.coin} rejected: ${reasons.join('; ')}`, s.id);
-    if (notify) await this.ctx.events.notify('trade_rejected', `Rejected ${s.event_type} ${s.direction ?? ''} ${s.coin ?? ''} from ${s.invo_user_id}: ${reasons.join('; ')}`);
+    if (notify) await this.ctx.events.notify('trade_rejected',
+      `⛔ Not copied: ${await this.nameOf(s.invo_user_id)}${['open', 'increase', 'reduce', 'close'].includes(s.event_type) ? ` ${s.event_type}` : ''} ${(s.direction ?? '').toUpperCase()} ${s.coin ?? ''} — ${reasons.join('; ')}`);
+  }
+
+  /** "@username" of a trader by Invo user id or app trader id (for notifications). */
+  private async nameOf(invoUserId: string | null, traderId?: string | null): Promise<string> {
+    const r = (await this.ctx.db.query(
+      `SELECT username, invo_user_id FROM traders WHERE ($1::text IS NOT NULL AND invo_user_id=$1) OR ($2::uuid IS NOT NULL AND id=$2) LIMIT 1`,
+      [invoUserId, traderId ?? null])).rows[0];
+    return traderLabel(r?.username, r?.invo_user_id ?? invoUserId);
   }
 
   // ───────────────────────────── main dispatcher ─────────────────────────────
@@ -326,7 +335,8 @@ export class SignalProcessor {
         request: firstOrder?.request, response: firstOrder?.response, nonceMs: firstOrder?.submitted_at ? new Date(firstOrder.submitted_at).getTime() : meta.started,
       });
     }
-    await this.ctx.events.notify('trade_copied', `Copied ${action} ${s.direction} ${s.coin}: ${out.filled} @ ${out.avgPx?.toPrecision(6)} (${mode})${partial ? ' — PARTIAL' : ''}`);
+    await this.ctx.events.notify('trade_copied',
+      `✅ Copied ${await this.nameOf(s.invo_user_id)}: ${action} ${(s.direction ?? '').toUpperCase()} ${s.coin} ${out.filled} @ ${out.avgPx?.toPrecision(6)} (${mode})${partial ? ' — PARTIAL fill' : ''}`);
     return this.finish(s.id, partial ? 'partially_executed' : 'executed', partial ? `partial fill ${out.filled}/${intended}` : null);
   }
 
@@ -451,7 +461,8 @@ export class SignalProcessor {
       const o = (await this.ctx.db.query('SELECT request, response, submitted_at FROM orders WHERE id=$1', [out.orderIds[0]])).rows[0];
       if (after.status === 'closed') {
         await recordCloseOnInvo(this.ctx, pos.id, { assetIndex: asset.index, qtyBefore, qtyAfter, request: o?.request, response: o?.response, nonceMs: new Date(o?.submitted_at ?? Date.now()).getTime() });
-        await this.ctx.events.notify('position_closed', `Closed ${pos.direction} ${pos.coin} (${purpose}) @ ${out.avgPx?.toPrecision(6)} — realised P&L $${(after.realized_pnl - after.fees).toFixed(2)} net`);
+        await this.ctx.events.notify('position_closed',
+          `🏁 Closed your copy of ${await this.nameOf(null, pos.trader_id)}: ${pos.direction.toUpperCase()} ${pos.coin} (${({ close: 'trader closed', reduce: 'trader reduced', manual_close: 'closed by you', emergency_close: 'emergency stop' } as Record<string, string>)[purpose] ?? purpose}) @ ${out.avgPx?.toPrecision(6)} — realised P&L $${(after.realized_pnl - after.fees).toFixed(2)} net`);
       }
     }
     if (out.status !== 'filled') {

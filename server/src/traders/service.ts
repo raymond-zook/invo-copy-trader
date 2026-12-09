@@ -1,6 +1,6 @@
 import type { Ctx } from '../core/context.js';
 import { TraderOverride } from '../settings/schema.js';
-import { errMsg } from '../lib/util.js';
+import { errMsg, traderLabel } from '../lib/util.js';
 import { normalizeStats, qualify } from '../discovery/qualify.js';
 import type { InvoUserSummary } from '../invo/client.js';
 import { activePositions } from '../positions/manager.js';
@@ -155,10 +155,16 @@ export class TraderService {
       [t.id, source, invoStatus, invoErr]);
     if (blk && source === 'manual') await this.ctx.db.query('DELETE FROM blacklisted_traders WHERE trader_id=$1', [t.id]);
     await this.ctx.events.audit(actor, 'trader.follow', invoUserId, { source, invoStatus });
-    await this.ctx.events.notify('trader_followed', `Now following ${t.username ?? invoUserId} (${source})${invoStatus !== 'ok' ? ` — Invo follow ${invoStatus}: ${invoErr}` : ''}`);
     try { await this.refreshStats(invoUserId); } catch { /* stats are best-effort */ }
-    const fresh = (await this.ctx.db.query(`SELECT username FROM traders WHERE id=$1`, [t.id])).rows[0];
-    return { traderId: t.id, username: (fresh?.username ?? t.username) as string | null, alreadyFollowing: false, invoFollowStatus: invoStatus, invoError: invoErr };
+    let username: string | null = (await this.ctx.db.query(`SELECT username FROM traders WHERE id=$1`, [t.id])).rows[0]?.username ?? null;
+    if (!username && this.ctx.invo) {
+      const u = await this.ctx.invo.getUser({ userId: invoUserId }).catch(() => null);
+      if (u?.username) { username = u.username; await this.upsertTrader(invoUserId, u.username); }
+    }
+    // notify only now, so the alert shows the username rather than the raw id
+    await this.ctx.events.notify('trader_followed',
+      `👤 Now following ${traderLabel(username, invoUserId)}${source === 'auto' ? ' (auto-followed by discovery)' : ''}${invoStatus !== 'ok' ? ` — Invo follow ${invoStatus}: ${invoErr}` : ''}`);
+    return { traderId: t.id, username, alreadyFollowing: false, invoFollowStatus: invoStatus, invoError: invoErr };
   }
 
   /**
