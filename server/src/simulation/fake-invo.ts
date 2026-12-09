@@ -19,6 +19,9 @@ export class FakeInvo {
    *  resolves to a user whose id equals that name, so simple test ids like 'alice' keep working. */
   users: { id: string; username: string; name?: string; verified?: boolean }[] = [];
   identityUsers = true;
+  /** The signed-in account and the users it follows on Invo (for the "import from Invo" feature). */
+  me = { id: 'me-id', username: 'me' };
+  invoFollowing: { id: string; username: string; name?: string; verified?: boolean }[] = [];
   tradeStatus: Record<string, any> = {};
   calls: { path: string; body: any }[] = [];
   refreshCalls = 0;
@@ -58,12 +61,18 @@ export class FakeInvo {
         return json({ success: true, error: null, users: this.users.filter(x => x.username.toLowerCase().includes(q) || (x.name ?? '').toLowerCase().includes(q)), processingTimeMs: 1 });
       }
       case '/v1_0/users/get_user': {
+        if (body === undefined) return json({ success: true, error: null, user: this.me }); // GET → current user
         const found = body.usersUsername != null
           ? this.users.find(x => x.username.toLowerCase() === String(body.usersUsername).toLowerCase())
           : this.users.find(x => x.id === body.userId);
         const key = body.usersUsername ?? body.userId;
         const user = found ?? (this.identityUsers && key ? { id: key, username: key } : null);
         return user ? json({ success: true, error: null, user }) : json({ success: false, error: { msg: 'User not found' } }, 404);
+      }
+      case '/v1_0/users/get_following': {
+        if (body.userId !== this.me.id) return json({ success: true, error: null, page: body.params.page, size: body.params.size, following: [] });
+        const { page, size } = body.params;
+        return json({ success: true, error: null, page, size, following: this.invoFollowing.slice((page - 1) * size, page * size) });
       }
       case '/v1_0/portfolios/v2/get_users_portfolios': {
         // this endpoint DOES scope to the user, but omits percentChange / liquidated / followerCount

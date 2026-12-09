@@ -76,7 +76,7 @@ describe('Invo follow / discovery integration (fake Invo HTTP)', () => {
     expect(row).toEqual({ invo_user_id: 'e4880f63-cf60-4027-8721-3b57a364534c', username: 'LazyLegendX' });
     expect(t.invo.calls.find(c => c.path === '/v1_0/users/follow')?.body).toEqual({ objectId: 'e4880f63-cf60-4027-8721-3b57a364534c' });
     // unknown username → clear error, nothing followed
-    await expect(follow(t, 'no_such_trader')).rejects.toThrow(/No Invo user named "no_such_trader"/);
+    await expect(follow(t, 'no_such_trader')).rejects.toThrow(/No Invo user with the username or id "no_such_trader"/);
     expect((await t.db.query(`SELECT count(*)::int c FROM followed_traders`)).rows[0].c).toBe(1);
   });
   it('search returns Invo users annotated with follow / blacklist status', async () => {
@@ -102,6 +102,35 @@ describe('Invo follow / discovery integration (fake Invo HTTP)', () => {
     await new TraderService(t.ctx).refreshStats('x-id');
     const st = (await t.db.query(`SELECT stats FROM traders WHERE invo_user_id='x-id'`)).rows[0].stats;
     expect(st).toMatchObject({ closedPositions: 130, percentChange: 900, liquidated: false });
+  });
+  it('import from Invo: lists every account the user follows on Invo (paged) with app status', async () => {
+    t.invo.identityUsers = false;
+    t.invo.invoFollowing = Array.from({ length: 63 }, (_, i) => ({ id: `id-${String(i).padStart(2, '0')}`, username: `trader_${String(i).padStart(2, '0')}` }));
+    t.invo.users = t.invo.invoFollowing;
+    const svc = new TraderService(t.ctx);
+    await svc.follow('trader_05', 'manual', 'test');                    // by username → resolved to id-05
+    const bl = await svc.upsertTrader('id-07', 'trader_07');
+    await svc.blacklist(bl.id, 'no', 'test');
+    const r = await svc.invoFollowing();
+    expect(r.account).toEqual({ invoUserId: 'me-id', username: 'me' });
+    expect(r.traders).toHaveLength(63);                                   // pages of 50 → both pages read
+    expect(t.invo.calls.filter(c => c.path === '/v1_0/users/get_following').map(c => c.body.params.page)).toEqual([1, 2]);
+    expect(r.traders.at(-1)).toMatchObject({ invoUserId: 'id-05', following: true });   // already followed sorted last
+    expect(r.traders.find(x => x.invoUserId === 'id-07')).toMatchObject({ following: false, blacklisted: true });
+    expect(r.traders.find(x => x.invoUserId === 'id-10')).toMatchObject({ following: false, blacklisted: false, traderId: null });
+    // the import follows by id; ids that don't look like UUIDs must still resolve (id lookup fallback)
+    const f = await svc.follow('id-10', 'manual', 'test');
+    expect(f.alreadyFollowing).toBe(false);
+    expect((await t.db.query(`SELECT invo_user_id, username FROM traders WHERE id=$1`, [f.traderId])).rows[0]).toEqual({ invo_user_id: 'id-10', username: 'trader_10' });
+  });
+  it('following someone already followed is reported, not repeated (no second Invo call, no second alert)', async () => {
+    const svc = new TraderService(t.ctx);
+    const first = await svc.follow('dup-id', 'manual', 'test');
+    expect(first).toMatchObject({ alreadyFollowing: false, invoFollowStatus: 'ok' });
+    const again = await svc.follow('dup-id', 'manual', 'test');
+    expect(again).toMatchObject({ alreadyFollowing: true, invoFollowStatus: 'skipped', traderId: first.traderId });
+    expect(t.invo.calls.filter(c => c.path === '/v1_0/users/follow')).toHaveLength(1);
+    expect((await t.db.query(`SELECT count(*)::int c FROM notifications WHERE kind='trader_followed'`)).rows[0].c).toBe(1);
   });
   it('discovery scores and stores candidates, auto-follows within limits, skips blacklisted', async () => {
     const mk = (id: string, wr: number) => ({ id: `pf-${id}`, ownerId: id, owner: { username: id }, closedPositions: 200, wonPositions: 180, lostPositions: 20, winRate: wr, percentChange: 1000, liquidated: false, createdAt: '2025-01-01T00:00:00Z' });

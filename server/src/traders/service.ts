@@ -2,6 +2,7 @@ import type { Ctx } from '../core/context.js';
 import { TraderOverride } from '../settings/schema.js';
 import { errMsg } from '../lib/util.js';
 import { normalizeStats, qualify } from '../discovery/qualify.js';
+import type { InvoUserSummary } from '../invo/client.js';
 import { activePositions } from '../positions/manager.js';
 import { SignalProcessor } from '../signals/processor.js';
 
@@ -74,8 +75,8 @@ export class TraderService {
       `SELECT invo_user_id FROM traders WHERE lower(username)=lower($1) AND invo_user_id<>$1 ORDER BY updated_at DESC LIMIT 1`, [raw])).rows[0];
     if (byName) return byName.invo_user_id;
     if (this.ctx.invo) {
-      const u = await this.ctx.invo.getUser({ username: raw });
-      if (!u?.id) throw new Error(`No Invo user named "${raw}"`);
+      const u = (await this.ctx.invo.getUser({ username: raw })) ?? (await this.ctx.invo.getUser({ userId: raw }));
+      if (!u?.id) throw new Error(`No Invo user with the username or id "${raw}"`);
       await this.upsertTrader(u.id, u.username);
       return u.id;
     }
@@ -87,7 +88,29 @@ export class TraderService {
     const q = query.trim().replace(/^@/, '');
     if (q.length < 2) throw new Error('type at least 2 characters');
     if (!this.ctx.invo) throw new Error('Invo credentials not configured (Settings → Connections)');
-    const users = (await this.ctx.invo.searchUsers(q)).slice(0, 25);
+    return this.annotate((await this.ctx.invo.searchUsers(q)).slice(0, 25));
+  }
+
+  /**
+   * Everyone the connected Invo account follows, annotated with their status in this app, so they
+   * can be imported. Read-only on Invo.
+   */
+  async invoFollowing() {
+    if (!this.ctx.invo) throw new Error('Invo credentials not configured (Settings → Connections)');
+    const me = await this.ctx.invo.getCurrentUser();
+    if (!me?.id) throw new Error('could not read your Invo account');
+    const size = 50; const seen = new Map<string, InvoUserSummary>();
+    for (let page = 1; page <= 20; page++) {
+      const batch = await this.ctx.invo.getFollowing(me.id, page, size);
+      for (const u of batch) if (u?.id && !seen.has(u.id)) seen.set(u.id, u);
+      if (batch.length < size) break;
+    }
+    const traders = await this.annotate([...seen.values()]);
+    traders.sort((a, b) => Number(a.following) - Number(b.following) || a.username.localeCompare(b.username));
+    return { account: { invoUserId: me.id, username: me.username }, traders };
+  }
+
+  private async annotate(users: InvoUserSummary[]) {
     const ids = users.map(u => u.id);
     const local = ids.length ? (await this.ctx.db.query(
       `SELECT t.id AS trader_id, t.invo_user_id, f.status AS follow_status, (b.trader_id IS NOT NULL) AS blacklisted
@@ -98,8 +121,9 @@ export class TraderService {
       const l: any = byId.get(u.id);
       return {
         invoUserId: u.id, username: u.username, name: u.name ?? null, verified: !!u.verified, isPrivate: !!u.isPrivate,
-        avatarUrl: u.ownerAvatarUrl ?? null, avatarColor: u.ownerAvatarColor ?? null,
-        traderId: l?.trader_id ?? null, following: l?.follow_status === 'active', blacklisted: !!l?.blacklisted,
+        avatarColor: u.ownerAvatarColor ?? null,
+        traderId: l?.trader_id ?? null, following: l?.follow_status === 'active',
+        unfollowedBefore: l?.follow_status === 'unfollowed', blacklisted: !!l?.blacklisted,
       };
     });
   }
@@ -112,6 +136,11 @@ export class TraderService {
       `SELECT 1 FROM blacklisted_traders b JOIN traders t ON t.id=b.trader_id WHERE t.invo_user_id=$1`, [invoUserId])).rows[0];
     if (blk && source === 'auto') throw new Error('trader is blacklisted');
     const t = await this.upsertTrader(invoUserId);
+    const existing = (await this.ctx.db.query(`SELECT status FROM followed_traders WHERE trader_id=$1`, [t.id])).rows[0];
+    if (existing?.status === 'active') {
+      // Already followed in the app: nothing to do (no duplicate Invo call, no duplicate alert).
+      return { traderId: t.id, username: t.username as string | null, alreadyFollowing: true, invoFollowStatus: 'skipped' as const, invoError: null };
+    }
     let invoStatus: 'ok' | 'failed' | 'not_required' = 'not_required';
     let invoErr: string | null = null;
     if (this.ctx.invo) {
@@ -128,7 +157,8 @@ export class TraderService {
     await this.ctx.events.audit(actor, 'trader.follow', invoUserId, { source, invoStatus });
     await this.ctx.events.notify('trader_followed', `Now following ${t.username ?? invoUserId} (${source})${invoStatus !== 'ok' ? ` — Invo follow ${invoStatus}: ${invoErr}` : ''}`);
     try { await this.refreshStats(invoUserId); } catch { /* stats are best-effort */ }
-    return { traderId: t.id, invoFollowStatus: invoStatus, invoError: invoErr };
+    const fresh = (await this.ctx.db.query(`SELECT username FROM traders WHERE id=$1`, [t.id])).rows[0];
+    return { traderId: t.id, username: (fresh?.username ?? t.username) as string | null, alreadyFollowing: false, invoFollowStatus: invoStatus, invoError: invoErr };
   }
 
   /**

@@ -183,6 +183,8 @@ export async function buildApp({ db, env }: ApiDeps): Promise<{ app: FastifyInst
   const idOrUsername = z.string().trim().regex(/^@?[A-Za-z0-9_.-]{2,128}$/, 'enter an Invo username or user id');
   app.post('/api/traders/follow', async req => cmd(req, 'follow', z.object({ invoUserId: idOrUsername }).parse(req.body), 20_000));
   app.post('/api/traders/lookup', async req => cmd(req, 'lookup_trader', z.object({ invoUserId: idOrUsername }).parse(req.body)));
+  // Everyone the connected Invo account follows, with their status in the app (read-only on Invo).
+  app.get('/api/traders/invo-following', async req => dispatch(db, 'invo_following', {}, actor(req), 45_000));
   // Read-only search of Invo users (via the worker, which holds the Invo session). Not audited: no side effects.
   app.get('/api/traders/search', async req => {
     const { q } = z.object({ q: z.string().trim().min(2, 'type at least 2 characters').max(64) }).parse(req.query);

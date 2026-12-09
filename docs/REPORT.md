@@ -52,6 +52,8 @@ original audit is in [AUDIT.md](AUDIT.md).
   halt_only), and three trading states.
 - **Traders.**
   - Search Invo users by username (Invo's own search) and follow from the results; follow by username or ID.
+  - "Import from Invo": list everyone the connected Invo account follows and follow them in bulk; already-followed
+    traders are reported as such (no duplicate follow), blacklisted ones are skipped, and one failure never stops the rest.
   - Three unfollow policies (the default is manage_until_close).
   - Blacklist.
   - Discovery that keeps the original criteria and is fail-closed.
@@ -126,8 +128,8 @@ Other verification performed:
 - **Invo (unofficial, reverse-engineered):**
   - `GET /v1_0/auth/refresh_token`, `posts/get_feed`, `get_portfolios_pl`, follow and unfollow,
     `/dex/trade`, `/dex/position/create`, `/dex/position/close`.
-  - Added later for username search: `/v1_0/search/users`, `/v1_0/users/get_user`,
-    `/v1_0/portfolios/v2/get_users_portfolios`. These were not invented: their request shapes come
+  - Added later for username search and import: `/v1_0/search/users`, `/v1_0/users/get_user` (also as
+    GET for the signed-in account), `/v1_0/users/get_following`, `/v1_0/portfolios/v2/get_users_portfolios`. These were not invented: their request shapes come
     from Invo's own web app (`app.invoapp.com/main.dart.js`), and each was verified against the live
     API with a real account (read-only calls).
   - Headers `x-app-version: 0.0.75` and `x-platform: web`.

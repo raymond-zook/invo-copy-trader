@@ -58,7 +58,8 @@ grep MASTER_KEY /opt/copytrader/.env
    you save it.
 3. **Settings → Notifications:** set up Telegram (optional, but recommended).
 4. **Settings → Risk / Trading:** review the limits. The defaults are conservative.
-5. **Traders:** search for a trader by Invo username, follow from the results, or run discovery.
+5. **Traders:** search for a trader by Invo username, press **Import from Invo** to follow traders your Invo
+   account already follows, or run discovery.
 6. **Overview → Start trading.** You are in **PAPER** mode: real prices, simulated fills.
 
 ## 5. Going live (only when ready)

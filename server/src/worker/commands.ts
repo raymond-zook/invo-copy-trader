@@ -14,7 +14,7 @@ import { errMsg } from '../lib/util.js';
 export const COMMAND_KINDS = [
   'start_trading', 'pause_entries', 'resume', 'emergency_stop', 'close_position', 'run_discovery', 'follow', 'unfollow',
   'blacklist', 'unblacklist', 'reconcile_now', 'adopt_exchange_state', 'reset_paper', 'test_notification', 'reload_credentials',
-  'resolve_review', 'reset_drawdown_peak', 'preflight', 'lookup_trader', 'search_traders',
+  'resolve_review', 'reset_drawdown_peak', 'preflight', 'lookup_trader', 'search_traders', 'invo_following',
 ] as const;
 export type CommandKind = typeof COMMAND_KINDS[number];
 
@@ -61,6 +61,8 @@ export async function runCommand(ctx: Ctx, kind: CommandKind, payload: any, acto
       return traders.blacklist(String(payload?.traderId), payload?.reason ?? null, actor, payload?.policy ?? 'manage_until_close');
     case 'unblacklist':
       return traders.unblacklist(String(payload?.traderId), actor);
+    case 'invo_following':
+      return traders.invoFollowing();
     case 'search_traders':
       return traders.search(String(payload?.query ?? ''));
     case 'lookup_trader': {

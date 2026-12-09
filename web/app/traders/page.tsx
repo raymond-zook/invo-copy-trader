@@ -5,6 +5,7 @@ import { Shell } from '@/components/shell';
 import { Badge, Button, Card, Empty, ErrorBox, Status, Tabs, pnlTone, useAction, useToast } from '@/components/ui';
 import { UnfollowDialog } from '@/components/trader-actions';
 import { TraderSearch } from '@/components/trader-search';
+import { ImportFromInvo } from '@/components/import-invo';
 import { useApi } from '@/lib/hooks';
 import { ago, api, fmtNum, fmtPct, fmtUsd } from '@/lib/api';
 
@@ -25,8 +26,10 @@ export default function Traders() {
     const r: any = await run(`f:${invoUserId}`, () => api('/traders/follow', { method: 'POST', body: { invoUserId } }));
     if (!r) return false;
     if (r.status !== 'done') { toast('Follow is still processing…'); return false; }
+    const name = r.result?.username ? `@${r.result.username}` : 'this trader';
     const st = r.result?.invoFollowStatus;
-    toast(st === 'ok' ? 'Followed (also on Invo)' : `Followed in app — Invo follow ${st}: ${r.result?.invoError ?? ''}`, st === 'ok' ? 'ok' : 'err');
+    if (r.result?.alreadyFollowing) toast(`You already follow ${name}`);
+    else toast(st === 'ok' ? `Now following ${name} (also on Invo)` : `Following ${name} in the app; Invo follow ${st}: ${r.result?.invoError ?? ''}`, st === 'ok' ? 'ok' : 'err');
     void reload();
     return true;
   };
@@ -38,7 +41,7 @@ export default function Traders() {
       {toastEl}
       {dlg && <UnfollowDialog trader={dlg.t} mode={dlg.mode} toast={toast} onDone={reload} onClose={() => setDlg(null)} />}
       <div className="grid gap-4 lg:grid-cols-2">
-        <Card title="Find & follow a trader">
+        <Card title="Find & follow a trader" action={<ImportFromInvo onChanged={() => void reload()} toast={toast} />}>
           <TraderSearch onFollow={follow} busyKey={busy} />
         </Card>
         <Card title="Automatic discovery" action={<Button busy={busy === 'disc'} onClick={async () => { const r: any = await run('disc', () => api('/discovery/run', { method: 'POST' })); if (r) { toast(r.status === 'done' ? `Scanned ${r.result.scanned}, qualified ${r.result.qualified}, auto-followed ${r.result.autoFollowed}` : 'Discovery still running…'); void reload(); void runs.reload(); setFilter('qualified'); } }}>Run discovery now</Button>}>

@@ -188,6 +188,16 @@ export class InvoClient {
       throw e;
     }
   }
+  /** The signed-in account (GET /users/get_user without parameters, as Invo's app does). */
+  async getCurrentUser(): Promise<InvoUser | null> {
+    const r: any = await this.get('/v1_0/users/get_user');
+    return r?.user ?? null;
+  }
+  /** Users that `userId` follows, one page: { following: InvoUserSummary[] } */
+  async getFollowing(userId: string, page = 1, size = 50): Promise<InvoUserSummary[]> {
+    const r: any = await this.post('/v1_0/users/get_following', { userId, query: null, params: { page, size } });
+    return Array.isArray(r?.following) ? r.following : [];
+  }
   /** One user's portfolios with closed/won/lost/winRate (no percentChange/liquidated in this response). */
   async getUserPortfolios(userId: string, page = 1, size = 20): Promise<any[]> {
     const r: any = await this.post('/v1_0/portfolios/v2/get_users_portfolios', { userId, params: { isDeleted: false, page, size } });
