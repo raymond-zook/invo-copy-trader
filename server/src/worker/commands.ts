@@ -62,7 +62,7 @@ export async function runCommand(ctx: Ctx, kind: CommandKind, payload: any, acto
     case 'unblacklist':
       return traders.unblacklist(String(payload?.traderId), actor);
     case 'lookup_trader': {
-      const id = String(payload?.invoUserId ?? '').trim();
+      const id = await traders.resolveId(String(payload?.invoUserId ?? '').trim());
       await traders.upsertTrader(id);
       return traders.refreshStats(id);
     }

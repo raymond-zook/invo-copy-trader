@@ -13,6 +13,7 @@ export class FakeInvo {
   accessTtlSec = 600;
   feed: any[] = [];          // newest first
   portfolios: any[] = [];
+  honourUserFilter = false;
   tradeStatus: Record<string, any> = {};
   calls: { path: string; body: any }[] = [];
   refreshCalls = 0;
@@ -43,7 +44,8 @@ export class FakeInvo {
         return json({ items: src.slice(start, start + itemLimit) });
       }
       case '/v1_0/trending/get_portfolios_pl': {
-        if (body.filter === 'user') return json({ items: this.portfolios.filter(p => p.ownerId === body.userId) });
+        // Real Invo was observed to ignore `userId` and return the general list; model that by default.
+        if (body.filter === 'user' && this.honourUserFilter) return json({ items: this.portfolios.filter(p => p.ownerId === body.userId) });
         return json({ items: this.portfolios });
       }
       case '/v1_0/users/follow': case '/v1_0/users/unfollow': return json({ success: true });

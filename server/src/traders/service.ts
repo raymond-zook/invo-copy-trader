@@ -22,9 +22,13 @@ export class TraderService {
     if (!this.ctx.invo) return null;
     const data = await this.ctx.invo.discoverTraders('user', 1, 10, invoUserId);
     const items: any[] = Array.isArray(data?.items) ? data.items : [];
-    const best = items.sort((a, b) => (b.closedPositions ?? 0) - (a.closedPositions ?? 0))[0];
-    if (!best) return null;
-    const stats = normalizeStats(best);
+    // Invo has been observed to IGNORE the userId on this request and return the general trending
+    // list. Only a portfolio actually owned by this trader may be attributed to them.
+    const own = items
+      .map(normalizeStats)
+      .filter((st): st is NonNullable<typeof st> => st !== null && st.ownerId === invoUserId)
+      .sort((a, b) => (b.closedPositions ?? 0) - (a.closedPositions ?? 0));
+    const stats = own[0];
     if (!stats) return null;
     const criteria = (await this.ctx.settings.getAll()).discovery;
     const q = qualify(stats, criteria);
@@ -35,9 +39,22 @@ export class TraderService {
     return stats;
   }
 
+  /**
+   * Invo identifies users by id (a UUID), not username, and has no search endpoint. If a username
+   * of a trader we already know (e.g. from discovery) is entered, use that trader's id.
+   */
+  async resolveId(input: string): Promise<string> {
+    const exact = (await this.ctx.db.query(`SELECT 1 FROM traders WHERE invo_user_id=$1 AND username IS DISTINCT FROM $1`, [input])).rows[0];
+    if (exact) return input;
+    const byName = (await this.ctx.db.query(
+      `SELECT invo_user_id FROM traders WHERE lower(username)=lower($1) AND invo_user_id<>$1 ORDER BY updated_at DESC LIMIT 1`, [input])).rows[0];
+    return byName ? byName.invo_user_id : input;
+  }
+
   /** Follow in the app AND on Invo (the Invo follow is what puts their trades in our "following" feed). */
   async follow(invoUserId: string, source: 'manual' | 'auto', actor: string) {
     if (!/^[A-Za-z0-9_-]{3,128}$/.test(invoUserId)) throw new Error('invalid Invo user id');
+    invoUserId = await this.resolveId(invoUserId);
     const blk = (await this.ctx.db.query(
       `SELECT 1 FROM blacklisted_traders b JOIN traders t ON t.id=b.trader_id WHERE t.invo_user_id=$1`, [invoUserId])).rows[0];
     if (blk && source === 'auto') throw new Error('trader is blacklisted');

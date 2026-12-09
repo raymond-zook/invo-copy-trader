@@ -49,6 +49,23 @@ describe('Invo follow / discovery integration (fake Invo HTTP)', () => {
     await new TraderService(t.ctx).unfollow(r.traderId, 'manage_until_close', 'test');
     expect(t.invo.calls.find(c => c.path === '/v1_0/users/unfollow')?.body).toEqual({ objectId: 'alice' }); // no positions → unfollowed on Invo
   });
+  it('manual follow only attaches stats from a portfolio the trader actually owns (Invo ignores userId)', async () => {
+    const mk = (id: string, name: string, closed: number) => ({ id: `pf-${id}`, ownerId: id, owner: { username: name }, closedPositions: closed, wonPositions: closed - 10, lostPositions: 10, winRate: 90, percentChange: 500, liquidated: false, createdAt: '2025-01-01T00:00:00Z' });
+    // the fake behaves like real Invo: the 'user' filter returns everyone's portfolios
+    t.invo.portfolios = [mk('star-id', 'star', 3000), mk('bob-id', 'bob', 150)];
+    await follow(t, 'bob-id');
+    await follow(t, 'nobody-id');
+    const rows = (await t.db.query(`SELECT invo_user_id, username, stats->>'ownerId' AS owner, primary_portfolio_id FROM traders ORDER BY invo_user_id`)).rows;
+    expect(rows.find(r => r.invo_user_id === 'bob-id')).toMatchObject({ username: 'bob', owner: 'bob-id', primary_portfolio_id: 'pf-bob-id' });
+    expect(rows.find(r => r.invo_user_id === 'nobody-id')).toMatchObject({ username: null, owner: null, primary_portfolio_id: null }); // NOT 'star'
+  });
+  it('following by a known username resolves to that trader\'s id', async () => {
+    await new TraderService(t.ctx).upsertTrader('carol-uuid', 'CarolTrades');
+    const r = await follow(t, 'caroltrades');
+    const row = (await t.db.query(`SELECT invo_user_id FROM traders WHERE id=$1`, [r.traderId])).rows[0];
+    expect(row.invo_user_id).toBe('carol-uuid');
+    expect(t.invo.calls.find(c => c.path === '/v1_0/users/follow')?.body).toEqual({ objectId: 'carol-uuid' });
+  });
   it('discovery scores and stores candidates, auto-follows within limits, skips blacklisted', async () => {
     const mk = (id: string, wr: number) => ({ id: `pf-${id}`, ownerId: id, owner: { username: id }, closedPositions: 200, wonPositions: 180, lostPositions: 20, winRate: wr, percentChange: 1000, liquidated: false, createdAt: '2025-01-01T00:00:00Z' });
     t.invo.portfolios = [mk('user-a', 90), mk('user-b', 85), mk('user-c', 50), mk('user-d', 95)];
