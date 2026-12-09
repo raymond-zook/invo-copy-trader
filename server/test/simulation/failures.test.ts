@@ -212,6 +212,30 @@ describe('external failures', () => {
   });
 });
 
+describe('closes as real Invo reports them', () => {
+  it('a close stamped on the original post (no new post) is detected and mirrored', async () => {
+    t.invo.post({ baseId: 'b1' });
+    await cycle(t);
+    expect(await paperSzi(t, 'SOL')).toBeCloseTo(0.35);
+    t.invo.closeInPlace('b1', 150);
+    await cycle(t);
+    expect(await paperSzi(t, 'SOL')).toBe(0);
+    const s = (await signals(t)).at(-1);
+    expect(s).toMatchObject({ event_type: 'close', status: 'executed' });
+    await cycle(t); // seen again on the next poll: no second close
+    expect((await orders(t)).filter(o => o.purpose === 'close')).toHaveLength(1);
+  });
+
+  it('the /dex/trade backup check reads Invo\'s real reply (updates with updateType close)', async () => {
+    t.invo.post({ baseId: 'b1' });
+    await cycle(t);
+    t.invo.tradeStatus['src-b1'] = { isOpen: false, closingPrice: 150 };
+    expect((await checkSourceExits(t.ctx)).closesFound).toBe(1);
+    await new SignalProcessor(t.ctx).drain();
+    expect(await paperSzi(t, 'SOL')).toBe(0);
+  });
+});
+
 describe('exchange discrepancies & reconciliation', () => {
   it('ACCEPTANCE 9: mismatch blocks entries until adopted; external close detected', async () => {
     t.invo.post({ baseId: 'b1' });

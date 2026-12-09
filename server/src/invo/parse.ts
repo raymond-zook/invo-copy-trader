@@ -75,7 +75,8 @@ export function parseFeedPost(post: any): ParseResult {
       isOpen,
       verified: u.verifiedTrade === true,
       kind,
-      signalTime: toDate(post.createdAt) ?? toDate(u.updatedAt) ?? toDate(u.createdAt) ?? toDate(post.date),
+      // a close is stamped on the original post: its time is closedAt, not the post's creation
+      signalTime: (kind === 'close' ? toDate(u.closedAt) : null) ?? toDate(post.createdAt) ?? toDate(u.updatedAt) ?? toDate(u.createdAt) ?? toDate(post.date),
       raw: post,
     },
   };
@@ -96,11 +97,14 @@ export function sourceEventKey(s: Pick<ParsedFeedSignal, 'kind' | 'baseId' | 'po
 export function parseTradePollItem(item: any): { baseShortId: string | null; closed: boolean | null; closingPrice: number | null; size: number | null } {
   if (!item || typeof item !== 'object') return { baseShortId: null, closed: null, closingPrice: null, size: null };
   const src = item.update ?? item.trade ?? item;
+  // Real /dex/trade reply: { investmentBaseShortId, updates: [{ updateType: 'close', details: { closePrice, reasonClosed } }] }
+  const updates: any[] = Array.isArray(item.updates) ? item.updates : [];
+  const closeUpdate = updates.find(u => u?.updateType === 'close');
   const isOpen = src.isOpen;
   return {
-    baseShortId: str(item.baseShortId) ?? str(src.baseShortId),
-    closed: isOpen === false ? true : isOpen === true ? false : null,
-    closingPrice: num(src.closingPrice),
+    baseShortId: str(item.investmentBaseShortId) ?? str(item.baseShortId) ?? str(src.baseShortId),
+    closed: closeUpdate ? true : isOpen === false ? true : isOpen === true ? false : null,
+    closingPrice: num(closeUpdate?.details?.closePrice) ?? num(src.closingPrice),
     size: num(src.entrySize) ?? num(src.size),
   };
 }

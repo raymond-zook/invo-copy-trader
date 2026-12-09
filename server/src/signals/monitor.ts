@@ -24,6 +24,7 @@ export class FeedMonitor {
     const maxPages = baseline ? 1 : (this.opts.maxPages ?? 10);
 
     const collected: any[] = [];
+    let firstPage: any[] = [];
     let cursor: string | null = null;
     let reachedSeen = false;
     try {
@@ -31,6 +32,7 @@ export class FeedMonitor {
         const data = await invo.getFeed('following', cursor, pageSize);
         const items: any[] = Array.isArray(data?.items) ? data.items : [];
         if (!items.length) break;
+        if (page === 0) firstPage = items;
         for (const p of items) {
           const id = p?.id != null ? String(p.id) : null;
           if (!id) continue;
@@ -62,6 +64,20 @@ export class FeedMonitor {
         baseline ? { status: 'ignored', reason: 'pre-existing post at first start (baseline)' } : {});
       if (id !== null && !baseline) created++;
       if (id !== null && baseline) await this.recordBaselineSource(parsed.signal);
+    }
+    // Invo marks a close on the trade's ORIGINAL post (update.isOpen=false, closingPrice, closedAt);
+    // no new post appears. Re-check already-seen posts on the first page for closes of positions
+    // we still track. Close signals are keyed per baseId, so repeats collapse to one.
+    if (!baseline) {
+      for (const post of firstPage) {
+        if (post?.update?.isOpen !== false || collected.includes(post)) continue;
+        const parsed = parseFeedPost(post);
+        if (!parsed.ok || parsed.signal.kind !== 'close') continue;
+        const open = (await this.ctx.db.query(`SELECT 1 FROM source_positions WHERE base_id=$1 AND status='open'`, [parsed.signal.baseId])).rows[0];
+        if (!open) continue;
+        const id = await insertSignal(this.ctx.db, parsed.signal, 'feed');
+        if (id !== null) created++;
+      }
     }
     const list = [...seen];
     await this.ctx.state.set(SEEN_KEY, list.slice(Math.max(0, list.length - MAX_SEEN)));

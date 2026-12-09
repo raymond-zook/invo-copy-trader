@@ -85,7 +85,14 @@ export class FakeInvo {
       case '/dex/position/update': return json(this.record(body.baseShortId ?? 'rec?', body.submissions));
       case '/dex/position/close': return json(this.record(body.baseShortId ?? 'rec?', [body.submission]));
       case '/dex/mimic/copy': return json({ status: 'ok' });
-      case '/dex/trade': return json({ investments: body.investments.map((i: any) => this.tradeStatus[i.baseShortId] ?? { baseShortId: i.baseShortId, isOpen: true }) });
+      // real reply shape (observed 2026-12-09): { success, data: [{ investmentBaseShortId, updates: [{ updateType, details }] }] }
+      case '/dex/trade': return json({ success: true, data: body.investments.map((i: any) => {
+        const st = this.tradeStatus[i.baseShortId];
+        const closed = st && st.isOpen === false;
+        return { investmentBaseShortId: i.baseShortId, updates: closed
+          ? [{ updateType: 'close', updatedAt: new Date().toISOString(), details: { closePrice: st.closingPrice ?? null, reasonClosed: 'user_closed' } }]
+          : [] };
+      }) });
       case '/dex/account/ready': return json({ data: { status: 'ready' } });
       default: return json({ error: 'not found' }, 404);
     }
@@ -112,5 +119,15 @@ export class FakeInvo {
       },
     });
     return id;
+  }
+
+  /**
+   * Close a trade the way real Invo does: the trade's ORIGINAL post is updated in place
+   * (isOpen=false, closingPrice, closedAt). No new post is published.
+   */
+  closeInPlace(baseId: string, closing = 141, at = new Date()) {
+    const post = this.feed.find(p => p.update?.baseId === baseId);
+    if (!post) throw new Error(`no post for ${baseId}`);
+    Object.assign(post.update, { isOpen: false, closingPrice: closing, closedAt: at.toISOString() });
   }
 }
