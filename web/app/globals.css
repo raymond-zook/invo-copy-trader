@@ -1,0 +1,21 @@
+@import "tailwindcss";
+
+@theme {
+  --color-bg: #0b0f14;
+  --color-panel: #121821;
+  --color-panel-2: #182130;
+  --color-line: #243041;
+  --color-muted: #8b98ab;
+  --color-text: #e6edf5;
+  --color-accent: #4f8cff;
+  --color-up: #22c58b;
+  --color-down: #f0566a;
+  --color-warn: #f5b440;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+html, body { background: var(--color-bg); color: var(--color-text); }
+body { -webkit-tap-highlight-color: transparent; }
+.num { font-variant-numeric: tabular-nums; font-family: var(--font-mono); }
+input, select, textarea { color-scheme: dark; }

@@ -1,0 +1,74 @@
+/**
+ * In-memory fake of the Invo endpoints used by the app, served through the REAL InvoClient
+ * via an injected fetch. Response shapes follow the original repository's usage.
+ */
+function jwt(payload: object) {
+  const b = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  return `${b({ alg: 'HS256' })}.${b(payload)}.sig`;
+}
+
+export class FakeInvo {
+  refreshToken: string | null = jwt({ expires: Math.floor(Date.now() / 1000) + 300 * 86400 });
+  refreshRejected = false;
+  accessTtlSec = 600;
+  feed: any[] = [];          // newest first
+  portfolios: any[] = [];
+  tradeStatus: Record<string, any> = {};
+  calls: { path: string; body: any }[] = [];
+  refreshCalls = 0;
+  failPaths = new Map<string, number>(); // path → HTTP status to return
+  private seq = 0;
+
+  fetch = async (url: any, init?: any): Promise<Response> => {
+    const u = new URL(String(url));
+    const path = u.pathname;
+    const body = init?.body ? JSON.parse(init.body) : undefined;
+    this.calls.push({ path, body });
+    const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json' } });
+    if (path === '/v1_0/auth/refresh_token') {
+      this.refreshCalls++;
+      if (this.refreshRejected) return json({ error: 'invalid' }, 401);
+      return json({ accessToken: jwt({ expires: Math.floor(Date.now() / 1000) + this.accessTtlSec, n: this.refreshCalls }) });
+    }
+    const auth = String(init?.headers?.Authorization ?? '');
+    if (!auth.startsWith('Bearer ')) return json({ error: 'unauthorized' }, 401);
+    const fail = this.failPaths.get(path);
+    if (fail) return json({ error: 'boom' }, fail);
+    switch (path) {
+      case '/v1_0/posts/get_feed': {
+        const { lastPostId, itemLimit } = body.params;
+        const filter = body.filter.filter;
+        const src = filter === 'following' ? this.feed : this.feed;
+        const start = lastPostId ? src.findIndex(p => p.id === lastPostId) + 1 : 0;
+        return json({ items: src.slice(start, start + itemLimit) });
+      }
+      case '/v1_0/trending/get_portfolios_pl': {
+        if (body.filter === 'user') return json({ items: this.portfolios.filter(p => p.ownerId === body.userId) });
+        return json({ items: this.portfolios });
+      }
+      case '/v1_0/users/follow': case '/v1_0/users/unfollow': return json({ success: true });
+      case '/dex/position/create': return json({ data: { baseShortId: `our${++this.seq}` } });
+      case '/dex/position/close': return json({ success: true });
+      case '/dex/trade': return json({ investments: body.investments.map((i: any) => this.tradeStatus[i.baseShortId] ?? { baseShortId: i.baseShortId, isOpen: true }) });
+      case '/dex/account/ready': return json({ data: { status: 'ready' } });
+      default: return json({ error: 'not found' }, 404);
+    }
+  };
+
+  private postSeq = 0;
+  /** Publish a trade post (prepends: feed is newest-first). */
+  post(u: { trader?: string; coin?: string; long?: boolean; lev?: number; entry?: number; size?: number | null; open?: boolean; closing?: number; baseId: string; verified?: boolean; at?: Date }) {
+    const id = `post${++this.postSeq}`;
+    const owner = { id: u.trader ?? 'trader1', username: u.trader ?? 'trader1' };
+    this.feed.unshift({
+      id, createdAt: (u.at ?? new Date()).toISOString(), owner,
+      update: {
+        id: `upd-${id}`, ticker: u.coin ?? 'SOL', directionLong: u.long ?? true, leverage: u.lev ?? 5, entryPrice: u.entry ?? 140,
+        closingPrice: u.open === false ? (u.closing ?? 141) : null, isOpen: u.open ?? true, verifiedTrade: u.verified ?? true,
+        baseId: u.baseId, baseShortId: `src-${u.baseId}`, owner, portfolio: { id: `pf-${owner.id}` },
+        ...(u.size === null ? {} : { entrySize: u.size ?? 1 }),
+      },
+    });
+    return id;
+  }
+}

@@ -1,0 +1,114 @@
+# Architecture
+
+```
+            ┌──────────────── Docker network "internal" (no internet, no published ports) ───────────────┐
+ Browser ──▶│ Caddy :443 ──▶ static dashboard (Next.js export)                                          │
+ (HTTPS)    │        └──────▶ api:4000  (Fastify) ──┐                                                   │
+            │                                       │ commands table + NOTIFY      ┌──────────────┐     │
+            │                                       ▼                              │  Postgres 16 │     │
+            │                              worker (trading engine) ◀──────────────▶│  (all state) │     │
+            │                                       │                              └──────────────┘     │
+            └───────────────────────────────────────┼──── "egress" network ─────────────────────────────┘
+                                                    ▼
+                            Invo API · Hyperliquid API · Telegram
+```
+
+| Process | Responsibility |
+|---|---|
+| **worker** (`server/src/worker`) | The only process that trades. It polls Invo, processes signals, sends orders, reconciles, applies risk limits, runs discovery and sends notifications. One instance at a time. |
+| **api** (`server/src/api`) | Auth, read views and settings. It **never trades**: every action is written to the `commands` table and the worker carries it out. Live updates reach the browser over a WebSocket fed by Postgres `NOTIFY`. |
+| **web** (`web/`) | Static Next.js/React/Tailwind dashboard, mobile-first. |
+| **Postgres** | The single source of truth: signals, decisions, orders, fills, positions, settings, encrypted credentials, audit log. Schema is in `server/migrations`. |
+
+## Module map (`server/src`)
+
+| Module | Role |
+|---|---|
+| `invo/client.ts` | Client for the existing, reverse-engineered Invo endpoints only (refresh token, feed, portfolios, follow and unfollow, `/dex/trade`, `/dex/position/create\|close`). Refreshes the token proactively and once on a 401. |
+| `invo/parse.ts` | Feed post → normalized signal. Coin normalization (`-PERP`, `k` prefixes). Builds the `source_event_key`. |
+| `signals/monitor.ts` | Polls the feed. On first run it records a baseline (history is never replayed). Pages back to fill gaps. Inserts signals idempotently (`ON CONFLICT DO NOTHING`). |
+| `signals/processor.ts` | The signal state machine. Classifies each event against the stored source position (open / increase / reduce / close), then sizes it, risk-checks it and executes it. |
+| `signals/source-exits.ts` | Cross-checks open source positions through `/dex/trade`, to catch closes that never reached the feed. |
+| `copy/sizing.ts`, `copy/leverage.ts` | Pure functions for the four sizing modes and the leverage policy. Each step is recorded for the UI. |
+| `risk/engine.ts`, `risk/metrics.ts` | Pure pre-trade checks; daily loss, drawdown and exposure. |
+| `execution/executor.ts` | Persists the order (cloid) → submits → confirms by cloid → records fills. Resolves ambiguous outcomes. Never retries blindly. |
+| `positions/manager.ts` | Safe close/reduce: reads the real exchange size, caps to it, uses reduce-only, and never reverses. |
+| `positions/reconcile.ts` | Startup and periodic reconciliation, in-flight order recovery, and "adopt exchange size". |
+| `hyperliquid/signer.ts` | Self-contained L1 action signing (msgpack + keccak + EIP-712). Byte-identical to the official SDK (see the unit test). |
+| `hyperliquid/client.ts` | Info queries and the live exchange adapter (orders, leverage, cloid lookup, fills, builder fee). |
+| `exchange/paper.ts` | Paper exchange persisted in Postgres, priced from real mids. Enforces reduce-only and margin. Supports fault injection for tests. |
+| `traders/`, `discovery/` | Follow, unfollow (three policies), blacklist, per-trader overrides; discovery scoring with fail-closed qualification. |
+| `crypto/` | AES-256-GCM credential vault, scrypt passwords. |
+| `notifications/telegram.ts` | Outbox-based Telegram delivery with per-event toggles. |
+
+## Signal lifecycle
+
+```
+detected ──▶ processing ──▶ executed | partially_executed
+                  │                ▲
+                  ├──▶ rejected    │ (risk, stale, unverified, missing data, conflict…; reason stored)
+                  ├──▶ ignored     │ (no change in source size, unfollowed trader)
+                  ├──▶ failed      │ (exchange rejected / no fill)
+                  └──▶ needs_review  (status unknown, or position mismatch → trading paused)
+```
+
+Every transition writes a row to `signal_events`. Each decision is stored in `copy_decisions`
+with its reasons, deviations, sizing steps and risk checks, so the dashboard can explain *why*
+something happened.
+
+## Idempotency and exactly-once
+
+1. **Source event key.** `post:<postId>` for active/update posts, or `close:<baseId>` for closes.
+   It is unique in `signals`, so a replay or a duplicate poll cannot create a second signal.
+2. **Order intent before submission.** The `orders` row with a fresh cloid is committed *before*
+   the HTTP call. On a crash or timeout, the order is looked up by cloid (`orderStatus`) rather
+   than resubmitted.
+3. **Unknown means stop.** If the outcome still can't be determined, the order is set to
+   `unknown`, the signal to `needs_review`, and the trading state to `paused_entries`.
+4. **Database guards.** A unique partial index allows one active copy per source position and
+   mode (`positions_one_per_source`), and another allows one in-flight reduce-only order per
+   position (`orders_one_inflight_close`).
+5. **Startup recovery** (`worker/main.ts`):
+   1. Resolve in-flight orders by cloid.
+   2. Requeue signals stuck in `processing`. This is safe because their orders were resolved in
+      step 1.
+   3. Reconcile with the exchange.
+   4. Only then start the loops.
+
+   Closed positions are never reopened, and missing positions are never recreated.
+
+## Safe exit procedure
+
+For every close or reduction:
+1. Read the actual exchange position for the coin.
+2. Target = min(requested, the app's attributable size, the exchange size in the same direction).
+3. If the exchange holds nothing in the same direction, mark the copy as externally closed and
+   send no order.
+4. Place a reduce-only IOC order (with slippage), then confirm the fill by cloid.
+5. Re-read the exchange position and verify it hasn't flipped side.
+
+Hyperliquid enforces reduce-only on its side as well. The reduce-only flag is part of the signed
+action (proved by the signer equivalence test).
+
+## Trading states
+
+| State | New entries/increases | Exits & reductions | Set by |
+|---|---|---|---|
+| `running` | yes | yes | Start / Resume |
+| `paused_entries` (initial) | **no** | yes | Pause, risk limits, API failures, unknown orders, mismatches, restore |
+| `emergency_stop` | no | close_all: closed now; halt_only: **suspended** | Emergency stop |
+
+## Data model (main tables)
+
+- **Users and config:** `users`, `sessions`, `settings` (one JSON row per section, validated by
+  zod), `authentication_credentials` (encrypted), `worker_state`.
+- **Traders:** `traders`, `followed_traders`, `blacklisted_traders`, `discovery_runs`.
+- **Signals:** `source_positions` (the trader's position, keyed by Invo `baseId`), `signals`,
+  `signal_events`, `copy_decisions`.
+- **Copies:** `positions` (our copies, with all source identifiers: `portfolio_id`, `base_id`,
+  `base_short_id`, initial update/post ids, plus our own Invo `baseShortId`), `position_updates`,
+  `orders`, `fills`, `executions`.
+- **Paper ledger:** `paper_account`, `paper_positions`, `paper_orders`, `paper_fills`,
+  `paper_leverage`.
+- **Monitoring:** `equity_snapshots`, `risk_events`, `system_events`, `notifications`,
+  `audit_log`, `commands`.

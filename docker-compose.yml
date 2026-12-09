@@ -1,0 +1,97 @@
+# Production stack. Only Caddy publishes ports; Postgres, API and worker live on an internal network.
+name: copytrader
+
+x-app: &app
+  image: copytrader-server:latest
+  restart: unless-stopped
+  env_file: .env
+  depends_on:
+    db:
+      condition: service_healthy
+  # internal: reach Postgres. egress: outbound HTTPS to Invo / Hyperliquid / Telegram. No published ports.
+  networks: [internal, egress]
+  logging: { driver: json-file, options: { max-size: "20m", max-file: "5" } }
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: copytrader
+      POSTGRES_USER: copytrader
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U copytrader -d copytrader"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [internal]
+    logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
+
+  api:
+    <<: *app
+    build: ./server            # builds the shared image used by api AND worker
+    command: ["node", "dist/api/main.js"]
+    environment:
+      DATABASE_URL: postgresql://copytrader:${POSTGRES_PASSWORD}@db:5432/copytrader
+      NODE_ENV: production
+      SERVICE_NAME: api
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4000/api/health >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  worker:
+    <<: *app
+    pull_policy: never         # same local image as api
+    command: ["node", "dist/worker/main.js"]
+    environment:
+      DATABASE_URL: postgresql://copytrader:${POSTGRES_PASSWORD}@db:5432/copytrader
+      NODE_ENV: production
+      SERVICE_NAME: worker
+    stop_grace_period: 40s
+    healthcheck:
+      # healthy when the worker heartbeat in the DB is fresh
+      test: ["CMD-SHELL", "node -e \"const pg=require('pg');const c=new pg.Client({connectionString:process.env.DATABASE_URL});c.connect().then(()=>c.query(\\\"select value from worker_state where key='heartbeat'\\\")).then(r=>{const a=r.rows[0]&&r.rows[0].value.at;process.exit(a&&Date.now()-new Date(a)<60000?0:1)}).catch(()=>process.exit(1))\""]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+  caddy:
+    build:
+      context: .
+      dockerfile: deploy/caddy/Dockerfile
+    image: copytrader-caddy:latest
+    restart: unless-stopped
+    env_file: .env
+    ports: ["80:80", "443:443", "443:443/udp"]
+    volumes: [caddy_data:/data, caddy_config:/config]
+    depends_on: [api]
+    networks: [internal, egress]
+
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+      BACKUP_HOUR_UTC: ${BACKUP_HOUR_UTC:-3}
+    volumes: ["./backups:/backups", "./deploy/scripts/backup-loop.sh:/backup-loop.sh:ro"]
+    entrypoint: ["/bin/sh", "/backup-loop.sh"]
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [internal]
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:
+
+networks:
+  internal:
+    internal: true   # no internet access; Postgres lives only here
+  egress: {}

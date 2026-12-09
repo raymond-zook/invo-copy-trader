@@ -1,7 +1,10 @@
 node_modules/
 dist/
 .env
+*.log
+backups/
 .claude/plans/
 .claude/projects/
 .claude/memory/
-monitor-output.log
+.next/
+out/

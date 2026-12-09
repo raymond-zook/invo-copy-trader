@@ -1,0 +1,169 @@
+import { z } from 'zod';
+
+/**
+ * All runtime settings. Validated here (backend) and mirrored by the dashboard forms.
+ * Every option is documented in docs/CONFIGURATION.md.
+ */
+const assetList = z.array(z.string().trim().min(1).max(20).regex(/^[A-Za-z0-9]+$/, 'asset symbols are alphanumeric')).max(300);
+
+export const SIZING_MODES = ['fixed_usd', 'pct_account', 'multiplier', 'proportional'] as const;
+
+export const TradingSettings = z.object({
+  mode: z.enum(['paper', 'live']).default('paper'),
+  /** must be set explicitly (dashboard confirmation) before live orders are ever sent */
+  liveConfirmed: z.boolean().default(false),
+  sizingMode: z.enum(SIZING_MODES).default('fixed_usd'),
+  /** fixed_usd: notional USD per new copied position */
+  fixedUsd: z.number().positive().max(1_000_000).default(25),
+  /** pct_account: notional = equity × pct / 100 */
+  pctAccount: z.number().positive().max(1000).default(5),
+  /** multiplier: our size = source size × multiplier (requires source size) */
+  multiplier: z.number().positive().max(1000).default(1),
+  /** proportional: our notional/equity = source notional/source equity × proportionalPct/100 (requires both) */
+  proportionalPct: z.number().positive().max(1000).default(100),
+  maxPositionUsd: z.number().positive().default(250),
+  /** computed size above maxPositionUsd: reject the trade, or cap it (logged deviation) */
+  sizeOverCapPolicy: z.enum(['reject', 'cap']).default('reject'),
+  maxOpenPositions: z.number().int().min(1).max(200).default(10),
+  maxLeverage: z.number().int().min(1).max(100).default(10),
+  /** copy = use the source leverage; fixed = always fixedLeverage (explicit, logged deviation) */
+  leverageMode: z.enum(['copy', 'fixed']).default('copy'),
+  fixedLeverage: z.number().int().min(1).max(100).default(3),
+  /** source leverage above maxLeverage: reject the trade, or cap it (logged deviation) */
+  leverageOverCapPolicy: z.enum(['reject', 'cap']).default('reject'),
+  /** an open copied position on the same coin already uses a different leverage */
+  leverageMismatchPolicy: z.enum(['reject', 'use_existing']).default('use_existing'),
+  marginMode: z.enum(['isolated', 'cross']).default('isolated'),
+  allowedAssets: assetList.default([]),
+  blockedAssets: assetList.default([]),
+  copyIncreases: z.boolean().default(true),
+  copyReductions: z.boolean().default(true),
+  paperInitialBalance: z.number().positive().max(10_000_000).default(1000),
+}).strict();
+
+export const DiscoverySettings = z.object({
+  autoDiscover: z.boolean().default(false),
+  autoFollow: z.boolean().default(false),
+  intervalMinutes: z.number().int().min(15).max(10080).default(360),
+  maxFollowed: z.number().int().min(1).max(200).default(10),
+  minClosedPositions: z.number().int().min(0).default(100),
+  minDaysActive: z.number().int().min(0).default(90),
+  minWinRate: z.number().min(0).max(100).default(75),
+  minPercentReturn: z.number().default(500),
+  minWinLossRatio: z.number().min(0).default(3),
+  /** null = no limit */
+  maxLosses: z.number().int().min(0).nullable().default(null),
+  /** only applied if Invo provides drawdown data; otherwise the criterion is reported as "no data" and fails closed */
+  maxDrawdownPct: z.number().min(0).max(100).nullable().default(null),
+  excludeLiquidated: z.boolean().default(true),
+  feedPagesToScan: z.number().int().min(0).max(20).default(5),
+}).strict();
+
+export const RiskSettings = z.object({
+  /** realised + unrealised loss since 00:00 UTC that pauses new entries */
+  maxDailyLossUsd: z.number().positive().nullable().default(100),
+  /** peak-to-current equity drawdown % that pauses new entries */
+  maxDrawdownPct: z.number().positive().max(100).nullable().default(25),
+  maxTotalExposureUsd: z.number().positive().default(2000),
+  maxExposurePerAssetUsd: z.number().positive().default(500),
+  maxExposurePerTraderUsd: z.number().positive().default(500),
+  /** entries/increases older than this are rejected; exits are always honoured */
+  maxSignalAgeSec: z.number().int().min(5).max(86400).default(120),
+  /** keep this much margin free after an entry */
+  minFreeMarginUsd: z.number().min(0).default(0),
+  emergencyBehavior: z.enum(['close_all', 'halt_only']).default('close_all'),
+  /** consecutive exchange/API failures before new entries are paused automatically */
+  apiFailurePauseThreshold: z.number().int().min(1).max(100).default(5),
+}).strict();
+
+export const ExecutionSettings = z.object({
+  maxSlippagePct: z.number().positive().max(10).default(1),
+  /** market_ioc: IOC at mid ± maxSlippage. limit_ioc_source: IOC capped at source price ± maxSlippage */
+  orderType: z.enum(['market_ioc', 'limit_ioc_source']).default('market_ioc'),
+  executionTimeoutSec: z.number().int().min(3).max(120).default(20),
+  /** retries for UNFILLED remainder of an order (only after the previous attempt's status is known) */
+  maxRetries: z.number().int().min(0).max(10).default(2),
+  retryDelayMs: z.number().int().min(100).max(60000).default(1500),
+  /** Hyperliquid minimum order value is $10 */
+  minTradeUsd: z.number().min(10).default(11),
+  syncIntervalSec: z.number().int().min(5).max(3600).default(30),
+  feedPollIntervalSec: z.number().int().min(2).max(300).default(5),
+  sourceExitCheckIntervalSec: z.number().int().min(10).max(3600).default(60),
+  /** record copied positions on Invo (/dex/position/create|close). Live mode only. */
+  invoRecordPositions: z.boolean().default(true),
+  /** reconciliation tolerance as fraction of position size */
+  reconcileTolerancePct: z.number().min(0).max(50).default(2),
+}).strict();
+
+export const NOTIFICATION_EVENTS = [
+  'trader_followed', 'source_signal', 'trade_copied', 'trade_rejected', 'execution_failed',
+  'position_closed', 'daily_summary', 'loss_threshold', 'api_failure', 'auth_expired',
+  'worker_crash', 'emergency_stop', 'reconcile_mismatch',
+] as const;
+export type NotificationEvent = typeof NOTIFICATION_EVENTS[number];
+
+export const NotificationSettings = z.object({
+  telegramEnabled: z.boolean().default(false),
+  events: z.partialRecord(z.enum(NOTIFICATION_EVENTS), z.boolean()).default(
+    Object.fromEntries(NOTIFICATION_EVENTS.map(e => [e, e !== 'source_signal'])) as Record<NotificationEvent, boolean>,
+  ),
+  dailySummaryHourUtc: z.number().int().min(0).max(23).default(20),
+}).strict();
+
+export const TraderOverride = z.object({
+  sizingMode: z.enum(SIZING_MODES).optional(),
+  fixedUsd: z.number().positive().optional(),
+  pctAccount: z.number().positive().max(1000).optional(),
+  multiplier: z.number().positive().max(1000).optional(),
+  proportionalPct: z.number().positive().max(1000).optional(),
+  maxLeverage: z.number().int().min(1).max(100).optional(),
+  maxPositionUsd: z.number().positive().optional(),
+  maxExposureUsd: z.number().positive().optional(),
+  allowedAssets: assetList.optional(),
+  blockedAssets: assetList.optional(),
+  copyIncreases: z.boolean().optional(),
+  copyReductions: z.boolean().optional(),
+}).strict();
+
+export const SettingsSchemas = {
+  trading: TradingSettings,
+  discovery: DiscoverySettings,
+  risk: RiskSettings,
+  execution: ExecutionSettings,
+  notifications: NotificationSettings,
+} as const;
+
+export type SettingsKey = keyof typeof SettingsSchemas;
+export type AllSettings = {
+  trading: z.infer<typeof TradingSettings>;
+  discovery: z.infer<typeof DiscoverySettings>;
+  risk: z.infer<typeof RiskSettings>;
+  execution: z.infer<typeof ExecutionSettings>;
+  notifications: z.infer<typeof NotificationSettings>;
+};
+export type TraderOverrideT = z.infer<typeof TraderOverride>;
+
+export function defaultSettings(): AllSettings {
+  return {
+    trading: TradingSettings.parse({}),
+    discovery: DiscoverySettings.parse({}),
+    risk: RiskSettings.parse({}),
+    execution: ExecutionSettings.parse({}),
+    notifications: NotificationSettings.parse({}),
+  };
+}
+
+/** Cross-field validation that a single object schema can't express. */
+export function crossValidate(s: AllSettings): string[] {
+  const errs: string[] = [];
+  const overlap = s.trading.allowedAssets.filter(a => s.trading.blockedAssets.includes(a));
+  if (overlap.length) errs.push(`assets both allowed and blocked: ${overlap.join(', ')}`);
+  if (s.trading.fixedLeverage > s.trading.maxLeverage) errs.push('fixedLeverage exceeds maxLeverage');
+  if (s.trading.maxPositionUsd > s.risk.maxTotalExposureUsd) errs.push('maxPositionUsd exceeds maxTotalExposureUsd');
+  if (s.risk.maxExposurePerAssetUsd > s.risk.maxTotalExposureUsd) errs.push('maxExposurePerAssetUsd exceeds maxTotalExposureUsd');
+  if (s.trading.sizingMode === 'fixed_usd' && s.trading.fixedUsd < s.execution.minTradeUsd) {
+    errs.push(`fixedUsd (${s.trading.fixedUsd}) is below minTradeUsd (${s.execution.minTradeUsd})`);
+  }
+  if (s.trading.mode === 'live' && !s.trading.liveConfirmed) errs.push('live mode requires explicit liveConfirmed=true');
+  return errs;
+}

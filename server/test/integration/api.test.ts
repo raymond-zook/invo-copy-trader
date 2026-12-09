@@ -1,0 +1,109 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { FastifyInstance } from 'fastify';
+import { makeTestEnv, setupTrading, type TestEnv } from '../helpers/harness.js';
+import { baseline, cycle, follow } from '../helpers/flow.js';
+import { buildApp } from '../../src/api/app.js';
+import { ensureAdmin } from '../../src/api/auth.js';
+import { drainCommands } from '../../src/worker/commands.js';
+
+let t: TestEnv; let app: FastifyInstance; let cookie = '';
+const H = () => ({ cookie, 'x-requested-with': 'copytrader' });
+
+beforeEach(async () => {
+  t = await makeTestEnv();
+  await ensureAdmin(t.db, 'admin', 'correct-horse-battery');
+  ({ app } = await buildApp({ db: t.db, env: t.ctx.env }));
+  const r = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { username: 'admin', password: 'correct-horse-battery' } });
+  cookie = String(r.headers['set-cookie']).split(';')[0];
+});
+afterEach(async () => { await app.close(); await t.close(); });
+
+/** Run the worker's command loop alongside an API call (the API only enqueues). */
+async function withWorker<T>(p: Promise<T>): Promise<T> {
+  let done = false;
+  const loop = (async () => { while (!done) { await drainCommands(t.ctx); await new Promise(r => setTimeout(r, 50)); } })();
+  const r = await p; done = true; await loop; return r;
+}
+
+describe('API security', () => {
+  it('rejects unauthenticated requests', async () => {
+    const r = await app.inject({ method: 'GET', url: '/api/overview' });
+    expect(r.statusCode).toBe(401);
+  });
+  it('wrong password → 401, failure audited', async () => {
+    const r = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { username: 'admin', password: 'nope' } });
+    expect(r.statusCode).toBe(401);
+    expect((await t.db.query(`SELECT * FROM audit_log WHERE action='auth.login_failed'`)).rows).toHaveLength(1);
+  });
+  it('login cookie is httpOnly + SameSite=Strict', async () => {
+    const r = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { username: 'admin', password: 'correct-horse-battery' } });
+    expect(String(r.headers['set-cookie'])).toMatch(/HttpOnly/);
+    expect(String(r.headers['set-cookie'])).toMatch(/SameSite=Strict/);
+  });
+  it('login is rate limited', async () => {
+    let last = 0;
+    for (let i = 0; i < 7; i++) last = (await app.inject({ method: 'POST', url: '/api/auth/login', payload: { username: 'x', password: 'y' } })).statusCode;
+    expect(last).toBe(429);
+  });
+  it('mutations without the CSRF header are refused', async () => {
+    const r = await app.inject({ method: 'POST', url: '/api/control/pause', headers: { cookie }, payload: {} });
+    expect(r.statusCode).toBe(403);
+  });
+  it('credentials are write-only: never returned by any endpoint', async () => {
+    const key = '0x' + 'ef'.repeat(32);
+    const put = await withWorker(app.inject({ method: 'PUT', url: '/api/credentials/hl_agent_key', headers: H(), payload: { value: key } }));
+    expect(put.statusCode).toBe(200);
+    const list = await app.inject({ method: 'GET', url: '/api/credentials', headers: H() });
+    expect(list.body).not.toContain('efef');
+    expect(JSON.parse(list.body).find((c: any) => c.kind === 'hl_agent_key').configured).toBe(true);
+    const audit = await app.inject({ method: 'GET', url: '/api/system/audit', headers: H() });
+    expect(audit.body).not.toContain('efef');
+  });
+  it('invalid credentials are rejected up front', async () => {
+    expect((await app.inject({ method: 'PUT', url: '/api/credentials/hl_agent_key', headers: H(), payload: { value: 'nope' } })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'PUT', url: '/api/credentials/invo_refresh_token', headers: H(), payload: { value: 'nope' } })).statusCode).toBe(400);
+  });
+  it('health endpoint is public and minimal', async () => {
+    const r = await app.inject({ method: 'GET', url: '/api/health' });
+    expect(r.statusCode).toBe(200);
+    expect(Object.keys(JSON.parse(r.body)).sort()).toEqual(['database', 'ok', 'worker']);
+  });
+});
+
+describe('API behaviour', () => {
+  it('settings are validated server-side', async () => {
+    const bad = await app.inject({ method: 'PUT', url: '/api/settings/risk', headers: H(), payload: { maxDrawdownPct: 900 } });
+    expect(bad.statusCode).toBe(400);
+    expect(JSON.parse(bad.body).issues[0]).toMatch(/maxDrawdownPct/);
+    const live = await app.inject({ method: 'PUT', url: '/api/settings/trading', headers: H(), payload: { mode: 'live' } });
+    expect(live.statusCode).toBe(400);
+    const ok = await app.inject({ method: 'PUT', url: '/api/settings/risk', headers: H(), payload: { maxDailyLossUsd: 50 } });
+    expect(ok.statusCode).toBe(200);
+  });
+  it('follow / unfollow go through the worker command queue', async () => {
+    const f = await withWorker(app.inject({ method: 'POST', url: '/api/traders/follow', headers: H(), payload: { invoUserId: 'alice-123' } }));
+    expect(JSON.parse(f.body).status).toBe('done');
+    const list = JSON.parse((await app.inject({ method: 'GET', url: '/api/traders?filter=followed', headers: H() })).body);
+    expect(list[0]).toMatchObject({ invo_user_id: 'alice-123', follow_source: 'manual', follow_status: 'active' });
+    const u = await withWorker(app.inject({ method: 'POST', url: `/api/traders/${list[0].id}/unfollow`, headers: H(), payload: {} }));
+    expect(JSON.parse(u.body).status).toBe('done');
+    expect(JSON.parse((await app.inject({ method: 'GET', url: '/api/traders?filter=followed', headers: H() })).body)).toHaveLength(0);
+  });
+  it('emergency stop requires explicit confirmation', async () => {
+    const r = await app.inject({ method: 'POST', url: '/api/control/emergency-stop', headers: H(), payload: {} });
+    expect(r.statusCode).toBe(400);
+  });
+  it('ACCEPTANCE 9: open positions view is built from exchange state', async () => {
+    await follow(t); await setupTrading(t); await baseline(t);
+    t.invo.post({ baseId: 'b1' });
+    await cycle(t);
+    const r = JSON.parse((await app.inject({ method: 'GET', url: '/api/positions', headers: H() })).body);
+    expect(r.items).toHaveLength(1);
+    expect(r.items[0]).toMatchObject({ coin: 'SOL', direction: 'long', size: 0.35, source_entry_price: 140, source_leverage: 5 });
+    // exchange snapshot attached from the paper ledger, not from the copy row
+    await t.db.query(`UPDATE paper_positions SET szi=0.3 WHERE coin='SOL'`);
+    await new Promise(r => setTimeout(r, 3100)); // view cache TTL
+    const r2 = JSON.parse((await app.inject({ method: 'GET', url: '/api/positions', headers: H() })).body);
+    expect(r2.items[0].exchange.szi).toBe(0.3);
+  });
+});

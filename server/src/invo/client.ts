@@ -1,0 +1,212 @@
+import { errMsg } from '../lib/util.js';
+import { scrubSecrets } from '../lib/logger.js';
+
+/**
+ * Invo REST client. Ported from the original src/invo-client.ts — same base URL, headers,
+ * endpoints and body shapes (all reverse-engineered by the original author; none added).
+ * Changes vs original:
+ *  - instance-based (no module globals), injectable fetch for tests
+ *  - request timeouts, HTTP status checks on GET, typed errors
+ *  - refresh-token expiry detection surfaced as InvoAuthError (→ user alert)
+ *  - secrets scrubbed from error messages
+ */
+export class InvoApiError extends Error {
+  constructor(message: string, readonly status: number, readonly path: string) { super(message); }
+}
+export class InvoAuthError extends Error {
+  constructor(message: string, readonly reason: 'missing' | 'expired' | 'rejected') { super(message); }
+}
+
+export interface InvoCredentialHooks {
+  getRefreshToken(): Promise<string | null>;
+  /** called after a successful refresh so the access token can be cached (encrypted) */
+  onAccessToken?(token: string, expiresAt: Date | null): Promise<void> | void;
+  /** called when the refresh token is rejected/expired → user must re-authenticate */
+  onAuthFailure?(err: InvoAuthError): Promise<void> | void;
+}
+
+export interface InvoClientOptions {
+  baseUrl: string;
+  appVersion: string;
+  timeoutMs?: number;
+  fetchImpl?: typeof fetch;
+  initialAccessToken?: string | null;
+}
+
+export function decodeJwtPayload(jwt: string): Record<string, any> | null {
+  try {
+    const part = jwt.replace(/^Bearer\s+/, '').split('.')[1];
+    return JSON.parse(Buffer.from(part, 'base64url').toString('utf8'));
+  } catch {
+    return null;
+  }
+}
+
+/** Invo JWTs use `expires` (seconds); standard `exp` accepted too. */
+export function jwtExpiry(jwt: string): Date | null {
+  const p = decodeJwtPayload(jwt);
+  const s = p?.expires ?? p?.exp;
+  return typeof s === 'number' ? new Date(s * 1000) : null;
+}
+
+export class InvoClient {
+  private accessToken: string | null;
+  private refreshing: Promise<boolean> | null = null;
+  private fetchImpl: typeof fetch;
+  lastSuccessAt: Date | null = null;
+
+  constructor(private opts: InvoClientOptions, private creds: InvoCredentialHooks) {
+    this.accessToken = opts.initialAccessToken ?? null;
+    this.fetchImpl = opts.fetchImpl ?? fetch;
+  }
+
+  private headers(token?: string): Record<string, string> {
+    const h: Record<string, string> = {
+      'x-app-version': this.opts.appVersion,
+      'x-platform': 'web',
+    };
+    if (token) h.Authorization = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
+    return h;
+  }
+
+  /** GET /v1_0/auth/refresh_token with the refresh token as bearer → { accessToken } */
+  async refreshAccessToken(): Promise<boolean> {
+    if (this.refreshing) return this.refreshing;
+    this.refreshing = (async () => {
+      const rt = await this.creds.getRefreshToken();
+      if (!rt) {
+        const err = new InvoAuthError('No Invo refresh token configured', 'missing');
+        await this.creds.onAuthFailure?.(err);
+        throw err;
+      }
+      const exp = jwtExpiry(rt);
+      if (exp && exp.getTime() < Date.now()) {
+        const err = new InvoAuthError(`Invo refresh token expired on ${exp.toISOString()}`, 'expired');
+        await this.creds.onAuthFailure?.(err);
+        throw err;
+      }
+      const resp = await this.fetchImpl(`${this.opts.baseUrl}/v1_0/auth/refresh_token`, {
+        method: 'GET', headers: this.headers(rt), signal: AbortSignal.timeout(this.opts.timeoutMs ?? 15_000),
+      });
+      if (resp.status === 401 || resp.status === 403) {
+        const err = new InvoAuthError(`Invo refresh token rejected (HTTP ${resp.status})`, 'rejected');
+        await this.creds.onAuthFailure?.(err);
+        throw err;
+      }
+      if (resp.status !== 200) throw new InvoApiError(`Invo refresh failed: HTTP ${resp.status}`, resp.status, '/v1_0/auth/refresh_token');
+      const data: any = await resp.json().catch(() => null);
+      if (!data?.accessToken || typeof data.accessToken !== 'string') {
+        throw new InvoApiError('Invo refresh returned no accessToken', resp.status, '/v1_0/auth/refresh_token');
+      }
+      this.accessToken = `Bearer ${data.accessToken}`;
+      await this.creds.onAccessToken?.(this.accessToken, jwtExpiry(data.accessToken));
+      return true;
+    })();
+    try { return await this.refreshing; } finally { this.refreshing = null; }
+  }
+
+  async ensureToken(): Promise<void> {
+    if (this.accessToken) {
+      const exp = jwtExpiry(this.accessToken);
+      if (exp && exp.getTime() - Date.now() > 30_000) return;
+      if (!exp) return; // undecodable but present: try it, 401 path will refresh
+    }
+    await this.refreshAccessToken();
+  }
+
+  private parseBody(text: string): unknown {
+    try { return JSON.parse(text); } catch { /* fallthrough */ }
+    // Some Invo responses are base64-encoded JSON (observed by original author)
+    try { return JSON.parse(Buffer.from(text, 'base64').toString('utf8')); } catch { return text; }
+  }
+
+  private async request(method: 'GET' | 'POST', path: string, body?: unknown, retried = false): Promise<any> {
+    await this.ensureToken();
+    let resp: Response;
+    try {
+      resp = await this.fetchImpl(`${this.opts.baseUrl}${path}`, {
+        method,
+        headers: { ...this.headers(this.accessToken!), ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+        signal: AbortSignal.timeout(this.opts.timeoutMs ?? 15_000),
+      });
+    } catch (e) {
+      throw new InvoApiError(`Invo ${path} network error: ${errMsg(e)}`, 0, path);
+    }
+    const text = await resp.text();
+    const data = this.parseBody(text);
+    if (resp.status === 401 && !retried) {
+      await this.refreshAccessToken();
+      return this.request(method, path, body, true);
+    }
+    if (resp.status >= 400) {
+      throw new InvoApiError(scrubSecrets(`Invo ${path} ${resp.status}: ${JSON.stringify(data).slice(0, 400)}`), resp.status, path);
+    }
+    this.lastSuccessAt = new Date();
+    return data;
+  }
+
+  post(path: string, body: unknown) { return this.request('POST', path, body); }
+  get(path: string) { return this.request('GET', path); }
+
+  // ── Discovery ──
+  discoverTraders(filter: 'trending' | 'all' | 'user', page = 1, size = 50, userId?: string) {
+    const body: any = { filter, params: { page, size } };
+    if (userId) body.userId = userId;
+    return this.post('/v1_0/trending/get_portfolios_pl', body);
+  }
+  getTrendingUsers(page = 1, size = 25) {
+    return this.post('/v1_0/trending/get_users', { filter: 'trending', params: { page, size } });
+  }
+  getFeed(filter: 'trending' | 'following' | 'all', lastPostId: string | null = null, itemLimit = 50) {
+    return this.post('/v1_0/posts/get_feed', { filter: { filter, assetTypes: [] }, params: { lastPostId, itemLimit } });
+  }
+
+  // ── Social ──
+  followUser(userId: string) { return this.post('/v1_0/users/follow', { objectId: userId }); }
+  unfollowUser(userId: string) { return this.post('/v1_0/users/unfollow', { objectId: userId }); }
+
+  // ── Trading ──
+  getTradeUpdates(investments: { baseShortId: string; mimicStartedAt: string }[]) {
+    return this.post('/dex/trade', { investments });
+  }
+  checkAccountReady() { return this.post('/dex/account/ready', {}); }
+  recordOpen(payload: RecordOpenPayload) { return this.post('/dex/position/create', payload); }
+  recordClose(payload: RecordClosePayload) { return this.post('/dex/position/close', payload); }
+  getInvestmentStatus(investmentBaseId: string) { return this.get(`/investment/status/${encodeURIComponent(investmentBaseId)}`); }
+}
+
+export interface RecordOpenPayload {
+  clientTxId: string;
+  coin: string;
+  assetIndex: number;
+  entry: { side: 'long' | 'short'; marginMode: 'isolated' | 'cross'; leverage: number; tpPx: string | null; slPx: string | null };
+  submission: { hlOrder: unknown; nonceMs: number; hlResponse: unknown };
+  summary: { qtyBefore: string; qtyAfter: string; intendedLeverage: number };
+  mimicMeta: {
+    portfolioId: string;
+    creatorInvoUserId: string;
+    initialSourcePaperUpdateId: string;
+    sourcePaperTradeBaseId: string;
+  };
+}
+
+export interface RecordClosePayload {
+  clientTxId: string;
+  baseShortId: string;
+  assetIndex: number;
+  submission: { hlOrder: unknown; nonceMs: number; hlResponse: unknown };
+  summary: { qtyBefore: string; qtyAfter: string };
+}
+
+/** Invo does not document where it returns the created position's baseShortId; search defensively. */
+export function findBaseShortId(resp: unknown, depth = 0): string | null {
+  if (!resp || typeof resp !== 'object' || depth > 5) return null;
+  const o = resp as Record<string, unknown>;
+  if (typeof o.baseShortId === 'string' && o.baseShortId) return o.baseShortId;
+  for (const v of Object.values(o)) {
+    const r = findBaseShortId(v, depth + 1);
+    if (r) return r;
+  }
+  return null;
+}

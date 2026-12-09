@@ -1,0 +1,175 @@
+# Implementation report
+
+Branch `autonomous-platform`. Date: 2026-12-09.
+
+## Summary
+
+The original repository was a CLI driven by a Claude Code skill: AI ran at runtime, state lived
+in memory, and closes were unsafe. It has been replaced by a deterministic, self-hosted platform:
+- a TypeScript worker (the trading engine)
+- a Fastify API
+- a Next.js mobile-first dashboard
+- PostgreSQL
+- Docker Compose with Caddy HTTPS, plus install, backup, restore and update scripts
+
+The Invo endpoints the original code used are preserved and no new ones were invented. The
+original audit is in [AUDIT.md](AUDIT.md).
+
+## Features completed
+
+- **Signal ingestion.** Feed polling with a first-run baseline (history is never replayed),
+  pagination backfill, and idempotent storage keyed by the source event. Exits are cross-checked
+  through `/dex/trade`.
+- **Copy actions.** Open, increase, partial reduce and close are classified against the stored
+  source position. Long and short are both supported, and so are leverage copy, fixed leverage
+  and caps.
+- **Sizing.** Four modes: `fixed_usd`, `pct_account`, `multiplier`, `proportional`. Missing
+  inputs lead to a rejection with the reason stored. A per-trader override is available.
+- **Execution.**
+  - The cloid is persisted before submission.
+  - Results are confirmed by cloid.
+  - Partial fills are handled.
+  - Only the *confirmed* unfilled remainder is retried, and never blindly.
+  - An unknown outcome sets the order to `unknown`, the signal to `needs_review`, and pauses
+    entries.
+- **Safe closes.** Reduce-only orders, capped to the actual exchange size, verified afterwards so
+  they can never reverse a position. Hyperliquid enforces reduce-only on its side too.
+- **Hyperliquid signer.** Self-contained, and byte-identical to the SDK in tests. This removes
+  the SDK's hidden `setReferrer` call.
+- **Builder fee.** The fee is attached correctly as 35 tenths of a basis point (0.035%). The
+  original README claimed 0.35%. The live preflight checks `maxBuilderFee`.
+- **Invo recording.** Copies are recorded on Invo with the real `mimicMeta` and our own
+  `baseShortId`. This step is skipped (and logged) when an identifier is missing; nothing is
+  fabricated.
+- **Reconciliation.** Runs at startup and periodically.
+  - In-flight orders are recovered by cloid.
+  - Interrupted signals are requeued.
+  - A mismatch blocks entries until it is adopted or fixed.
+  - External closes are detected.
+  - Positions are never reopened.
+- **Risk controls.** Daily loss, drawdown, total/asset/trader exposure, maximum open positions,
+  signal age, free margin, a pause after N consecutive API failures, emergency stop (close_all or
+  halt_only), and three trading states.
+- **Traders.**
+  - Follow by ID.
+  - Three unfollow policies (the default is manage_until_close).
+  - Blacklist.
+  - Discovery that keeps the original criteria and is fail-closed.
+  - Auto-follow is optional and respects the blacklist and deliberate unfollows.
+- **Paper exchange.** Real mids, fees, slippage, a margin check and reduce-only enforcement,
+  persisted in Postgres.
+- **Dashboard.** Mobile-first, with these pages:
+  - Overview: controls and health.
+  - Traders and trader detail: overrides, stats, copies.
+  - Positions: the source and the copy side by side, the exchange position, close, review,
+    adopt.
+  - History: executions, all signals with a status filter, orders.
+  - Signal detail: decision, sizing steps, risk checks, timeline, raw payload.
+  - Settings: every section; connections; account; logs.
+  - Realtime updates over WebSocket.
+- **Settings.** Persisted in Postgres and validated on the frontend and backend. Every change is
+  audited.
+- **Security.** Encrypted credentials, scrypt, secure sessions, CSRF protection, rate limiting,
+  log redaction, no secrets in responses, Postgres not exposed, non-root containers, security
+  headers.
+- **Notifications.** Telegram, through an outbox, with a toggle per event.
+- **Deployment.** Docker Compose, Caddy auto-HTTPS, health checks, restart policies, nightly
+  backups with retention, and install/update/backup/restore scripts. There is a beginner guide
+  for Hetzner.
+- **CLI.** `create-user`, `preflight`, `verify`, `status`, `pause`, `simulate`.
+
+## Not completed / not verifiable here
+
+| Item | Status |
+|---|---|
+| Real Invo API calls | **Not executed.** I had no Invo credentials. The client is built on the original code's endpoints and headers, and tested against a faithful fake. The response shapes of `recordOpen` (`/dex/position/create`) and `/dex/trade` are not confirmed; see AUDIT.md. |
+| Live order round trip on Hyperliquid testnet | Test written; **skipped** because no testnet agent key was available. The public testnet info API tests **did** run against the real network and pass. |
+| Mainnet live trading | Not exercised, by design. |
+| Proportional sizing | Implemented, but Invo exposes no source equity, so in practice it **rejects** every trade. Use `fixed_usd` or `pct_account`. |
+| Trader search by name | Invo has no search endpoint, so traders are added by user ID or through discovery. |
+| Multi-user / 2FA | Single admin user only. |
+| Telegram delivery to a real bot | The outbox, per-event toggles, retries and secret scrubbing are tested against a mocked Telegram API (`integration/notifications`); no real bot was used. |
+| Nightly backup timing | The loop script is in place, but it was not observed firing at 03:00. Manual backup and restore were tested on the Docker stack. |
+
+## Tests
+
+Executed on 2026-12-09: `npx vitest run` in `server/`, against a local Postgres 16.
+
+```
+Test Files  13 passed (13)
+     Tests  148 passed | 1 skipped (149)
+```
+
+- **Skipped (1):** the Hyperliquid testnet order round trip. It needs `HL_TESTNET_AGENT_KEY` and
+  `HL_TESTNET_WALLET`.
+- **Failed: none.**
+- All 10 acceptance tests pass; the mapping is in [TESTING.md](TESTING.md).
+- `tsc --noEmit` is clean for the server. `next build` (with its type check) is clean for the web
+  app.
+
+Other verification performed:
+- `docker compose up --build` from a fresh `.env` came up healthy: db, api, worker and caddy.
+  - Through Caddy: the dashboard and its deep links return 200, and `/api/health` reports ok.
+  - Login works, and the security headers are present.
+  - The API port (4000) is not reachable from the host, and the Compose Postgres has no
+    published port.
+- `backup-now.sh` and then `restore.sh` on the Docker stack: restored, came back healthy, and
+  trading was left **paused**.
+- `npm run cli simulate` against **live Hyperliquid mainnet prices** (paper). Scenario: 3
+  traders, opens, an increase, a partial reduce, a close, plus a stale signal, an
+  opposite-direction conflict, a leverage cap, and an unfollowed trader. Result: 6 executed, 4
+  rejected for the right reasons, and reconciliation OK.
+- Dashboard: Playwright screenshots on mobile (390px) and desktop (1366px), with no console
+  errors.
+
+## API dependencies
+
+- **Invo (unofficial, reverse-engineered):**
+  - `GET /v1_0/auth/refresh_token`, `posts/get_feed`, `get_portfolios_pl`, follow and unfollow,
+    `/dex/trade`, `/dex/position/create`, `/dex/position/close`.
+  - Headers `x-app-version: 0.0.75` and `x-platform: web`.
+  - Invo may change any of these without notice.
+- **Hyperliquid:** `POST /info` (meta, allMids, clearinghouseState, orderStatus, userFillsByTime,
+  maxBuilderFee) and `POST /exchange` (order, updateLeverage, cancelByCloid).
+- **Telegram Bot API:** `sendMessage`.
+
+## Security concerns
+
+See [SECURITY.md](SECURITY.md). The main ones:
+- The Invo token and the agent key are extracted from the browser.
+- A root compromise of the server exposes `MASTER_KEY`.
+- There is no 2FA.
+- The Invo feed is a trust dependency, so a compromised trader account can emit signals. Limits
+  cap the impact.
+
+## Known limitations
+
+- Hyperliquid nets positions per asset per account. Two followed traders in **opposite**
+  directions on the same coin can't both be copied, so the later one is rejected. Copies in the
+  same direction share one exchange position and are attributed internally.
+- Leverage is per asset: a second copy on the same coin uses the existing leverage (logged as a
+  deviation) or is rejected, depending on the policy.
+- Daily loss = realized since 00:00 UTC + current unrealized. Deposits and withdrawals move
+  equity, so reset the drawdown peak after a withdrawal.
+- Signal latency is bounded by the feed poll interval (5 seconds by default) plus Invo's own
+  posting delay.
+- Exits that Invo never posts are caught by the `/dex/trade` check every 60 seconds by default.
+
+## Before going live
+
+1. Run in **paper** for at least a week with your real followed traders. Review History and
+   Signals for unexpected rejections or deviations.
+2. Confirm the Invo response shapes: check System → Events for `invo_record` errors after the
+   first live copy, or test `recordOpen` with a tiny position.
+3. Rehearse on **testnet**:
+   - set `HL_NETWORK=testnet`
+   - run the testnet order round-trip test
+   - run a paper → live cycle on testnet
+4. Run the **live preflight**: every check must be green, including the builder fee approval.
+5. Set conservative limits: small `fixedUsd`, `maxDailyLossUsd`, `maxTotalExposureUsd`,
+   `maxLeverage` ≤ 5.
+6. Turn on Telegram and test every alert you care about.
+7. Back up `MASTER_KEY` off-server and confirm that backups are being copied off-server.
+8. Practise an **emergency stop** in paper mode.
+9. Switch to live with a small balance in the Hyperliquid account. An agent key can't withdraw,
+   but it can trade everything in the account.
