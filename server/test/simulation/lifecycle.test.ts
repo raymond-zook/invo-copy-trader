@@ -207,4 +207,22 @@ describe('copy lifecycle (paper, full pipeline)', () => {
     const pu = (await t.db.query('SELECT kind FROM position_updates ORDER BY id')).rows.map(r => r.kind);
     expect(pu).toEqual(['open', 'close']);
   });
+  it('trader activity alerts: opens, adds and closes of followed traders only; no alert for unchanged re-posts', async () => {
+    const alerts = async () => (await t.db.query(`SELECT message FROM notifications WHERE kind='source_signal' ORDER BY id`)).rows.map(r => r.message);
+    t.invo.post({ baseId: 'n1', coin: 'SOL', long: true, lev: 5, entry: 140, size: 2 });
+    await cycle(t);
+    t.invo.post({ baseId: 'n1', coin: 'SOL', long: true, lev: 5, entry: 140, size: 2 });          // same size → no change
+    await cycle(t);
+    t.invo.post({ baseId: 'n1', coin: 'SOL', long: true, lev: 5, entry: 140, size: 3 });          // add
+    await cycle(t);
+    t.invo.post({ trader: 'stranger', baseId: 'x1', coin: 'ETH', long: false, lev: 3, entry: 3500 }); // not followed in the app
+    await cycle(t);
+    t.invo.post({ baseId: 'n1', coin: 'SOL', long: true, lev: 5, entry: 140, size: 3, open: false, closing: 151.5 });
+    await cycle(t);
+    expect(await alerts()).toEqual([
+      '🟢 NEW TRADE: trader1 opened LONG SOL 5x @ 140',
+      '➕ trader1 added to LONG SOL 5x (size 2 → 3)',
+      '🔴 CLOSED: trader1 closed LONG SOL @ 151.5 (entry 140)',
+    ]);
+  });
 });

@@ -118,11 +118,17 @@ export class SignalProcessor {
 
     const { event, sourcePositionId, sizeBefore } = await this.classify(s, trader.id);
     await this.ctx.db.query('UPDATE signals SET event_type=$2, source_size_before=$3 WHERE id=$1', [s.id, event === 'none' ? 'unknown' : event, sizeBefore]);
-    await this.ctx.events.notify('source_signal', `Source ${event} ${s.direction} ${s.coin} by ${trader.username ?? s.invo_user_id}${s.source_leverage ? ` @${s.source_leverage}x` : ''}`);
-
     const copies = (await this.ctx.db.query(
       `SELECT * FROM positions WHERE source_position_id=$1 AND status IN ('opening','open','closing','needs_review') ORDER BY opened_at`,
       [sourcePositionId])).rows.map(mapPosition);
+
+    // "Trader activity" alert: real changes only, and only for traders followed in this app (or whose
+    // positions we still hold), not everyone the Invo account follows.
+    if (event !== 'none') {
+      const followed = copies.length > 0 || !!(await this.ctx.db.query(
+        `SELECT 1 FROM followed_traders WHERE trader_id=$1 AND status='active'`, [trader.id])).rows[0];
+      if (followed) await this.ctx.events.notify('source_signal', sourceSignalMessage(event, s, trader.username ?? s.invo_user_id, sizeBefore));
+    }
 
     if (event === 'none') {
       if (copies.length) {
@@ -534,4 +540,23 @@ export const _test = { mapSignal };
 export async function getSignal(db: pg.Pool, id: number): Promise<SignalRow | null> {
   const r = (await db.query('SELECT * FROM signals WHERE id=$1', [id])).rows[0];
   return r ? mapSignal(r) : null;
+}
+
+const fmtPx = (x: number | null) => x === null ? '?' : new Intl.NumberFormat('en-US', { maximumSignificantDigits: 6 }).format(x);
+
+/** Human-readable Telegram line for a trader's own activity (independent of what we copied). */
+export function sourceSignalMessage(
+  event: 'open' | 'increase' | 'reduce' | 'close',
+  s: Pick<SignalRow, 'coin' | 'direction' | 'source_leverage' | 'source_entry_price' | 'source_closing_price' | 'source_size'>,
+  trader: string, sizeBefore: number | null,
+): string {
+  const side = `${(s.direction ?? '').toUpperCase()} ${s.coin}`;
+  const lev = s.source_leverage ? ` ${fmtNum(s.source_leverage, 1)}x` : '';
+  const sizes = sizeBefore !== null && s.source_size !== null ? ` (size ${fmtNum(sizeBefore, 6)} → ${fmtNum(s.source_size, 6)})` : '';
+  switch (event) {
+    case 'open': return `🟢 NEW TRADE: ${trader} opened ${side}${lev} @ ${fmtPx(s.source_entry_price)}`;
+    case 'increase': return `➕ ${trader} added to ${side}${lev}${sizes}`;
+    case 'reduce': return `➖ ${trader} reduced ${side}${sizes}`;
+    case 'close': return `🔴 CLOSED: ${trader} closed ${side}${s.source_closing_price !== null ? ` @ ${fmtPx(s.source_closing_price)}` : ''}${s.source_entry_price !== null ? ` (entry ${fmtPx(s.source_entry_price)})` : ''}`;
+  }
 }
