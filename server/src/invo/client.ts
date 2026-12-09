@@ -232,7 +232,7 @@ export interface RecordOpenPayload {
   assetIndex: number;
   entry: { side: 'long' | 'short'; marginMode: 'isolated' | 'cross'; leverage?: number; tpPx?: string; slPx?: string };
   submission: InvoSubmission;
-  summary: { qtyBefore: string; qtyAfter: string; intendedLeverage?: number };
+  summary: { qtyBefore?: string; qtyAfter?: string; intendedLeverage?: number };
   mimicMeta: {
     portfolioId: string;
     creatorInvoUserId: string;

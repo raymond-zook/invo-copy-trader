@@ -25,11 +25,12 @@ npm run test:integration # API, persistence, live adapter (fake HL), Hyperliquid
 | unit/leverage-risk | 18 | Leverage policies, every risk rule |
 | unit/qualify-parse | 18 | Feed parsing, coin normalization, discovery qualification (fail-closed), scoring |
 | unit/secrets-settings | 8 | Encryption round trip and binding to the credential kind, password hashing, settings validation, log scrubbing |
-| simulation/lifecycle | 16 | Open → increase → reduce → close, paper ledger, sizing per trader, acceptance tests 1–4, 7 and 10 |
+| simulation/lifecycle | 18 | Open → increase → reduce → close, paper ledger, sizing per trader, trader names in alerts, acceptance tests 1–4, 7 and 10 |
+| simulation/liquidation | 5 | Paper liquidation price against Hyperliquid's formula (and a real HL position), liquidation only once the price is reached, loss capped at the margin, shared between copies of one coin, the trader's later close ignored |
 | simulation/failures | 27 | Restarts, crashes mid-order, ambiguous responses, partial fills, API outages, token expiry, reconciliation, unfollow policies, emergency stop: acceptance tests 5, 6, 8 and 9 |
-| integration/api | 12 | Auth, CSRF, validation, commands, secret masking, views built from exchange state |
-| integration/persistence | 6 | Migrations, unique guards, restart persistence |
-| integration/live-adapter | 10 | Live adapter against a **signature-verifying fake Hyperliquid**: signer recovery, reduce-only, wrong key, network drop after apply, builder-fee preflight; live pipeline end to end |
+| integration/api | 13 | Auth, CSRF, validation, commands, secret masking, views built from exchange state |
+| integration/persistence | 14 | Migrations, unique guards, restart persistence, trader stats, follow by username, search, import from Invo |
+| integration/live-adapter | 15 | Live adapter against a **signature-verifying fake Hyperliquid**: signer recovery, reduce-only, wrong key, network drop after apply, builder-fee preflight; live pipeline end to end; reports to Invo (exact signed order, mimic of increases/reductions, 4xx fallback, no resend on 5xx, setting off) |
 | integration/notifications | 3 | Telegram outbox: suppression, per-event toggles, retry then give up, token never stored in errors |
 | integration/hl-testnet | 6 | **Real Hyperliquid testnet** info API: meta, mids and tick validity, account state, cloid lookup, maxBuilderFee. The order round trip is **skipped** unless `HL_TESTNET_AGENT_KEY` and `HL_TESTNET_WALLET` are set. |
 

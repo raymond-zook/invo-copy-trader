@@ -36,7 +36,8 @@
 | `positions/reconcile.ts` | Startup and periodic reconciliation, in-flight order recovery, and "adopt exchange size". |
 | `hyperliquid/signer.ts` | Self-contained L1 action signing (msgpack + keccak + EIP-712). Byte-identical to the official SDK (see the unit test). |
 | `hyperliquid/client.ts` | Info queries and the live exchange adapter (orders, leverage, cloid lookup, fills, builder fee). |
-| `exchange/paper.ts` | Paper exchange persisted in Postgres, priced from real mids. Enforces reduce-only and margin. Supports fault injection for tests. |
+| `exchange/paper.ts` | Paper exchange persisted in Postgres, priced from real mids. Enforces reduce-only and margin, and simulates Hyperliquid liquidations. Supports fault injection for tests. |
+| `positions/paper-liquidation.ts` | Every 3 s in paper mode: liquidates positions whose price reached the liquidation price and closes their copies in the same transaction. |
 | `traders/`, `discovery/` | Username search (Invo `search/users`), username → id resolution (`users/get_user`), per-trader stats (`portfolios/v2/get_users_portfolios`), follow, unfollow (three policies), blacklist, per-trader overrides; discovery scoring with fail-closed qualification. |
 | `crypto/` | AES-256-GCM credential vault, scrypt passwords. |
 | `notifications/telegram.ts` | Outbox-based Telegram delivery with per-event toggles. |
@@ -114,6 +115,25 @@ Guarantees:
 - Changes and closes are reported only for copies whose open Invo accepted.
 - Nothing is sent in paper mode, or when `execution.invoRecordPositions` is off.
 - Every request and Invo's answer is kept in `invo_reports` and shown on the position page.
+
+## Paper liquidations
+
+Paper mode liquidates the way Hyperliquid does for isolated margin. Every 3 seconds the worker
+compares each paper position's mid price with its liquidation price: the price at which the
+position's equity falls to the maintenance margin. Maintenance margin is half the initial margin at
+the coin's maximum leverage (rate `1 / (2 × maxLeverage)`):
+
+    long:  (entry − entry/leverage) / (1 − rate)      short: (entry + entry/leverage) / (1 + rate)
+
+So a 40x BTC short (max 40x) is liquidated after a ~1.2% rise, and a 10x ETH long (max 25x) after a
+~8.2% fall. A position past that price is closed at the mid with simulated slippage. It pays the
+taker fee but no builder fee, and its loss is capped at the position's margin. The copies holding
+it are closed (`close_reason = 'liquidated'`) in the same transaction, sharing the loss by size. A
+`liquidation` row in `position_updates` puts the loss in daily P&L and the risk limits. A
+`position_closed` alert says how much margin was lost.
+
+Limits: prices are sampled every 3 s, so a wick shorter than that can be missed. Hyperliquid
+liquidates on its mark price; paper uses the mid.
 
 ## Trading states
 

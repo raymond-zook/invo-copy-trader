@@ -45,7 +45,7 @@ async function enabled(ctx: Ctx, mode: string): Promise<boolean> {
  * Record a copied open on Invo with the REAL source identifiers (the original code sent random
  * UUIDs). If any identifier is missing we do not fabricate one — the record is skipped and flagged.
  */
-export async function recordOpenOnInvo(ctx: Ctx, positionId: string, info: { assetIndex: number; leverage: number; isolated: boolean; qtyBefore: string; qtyAfter: string; request: unknown; response: unknown; nonceMs: number }, signalId: number | null = null) {
+export async function recordOpenOnInvo(ctx: Ctx, positionId: string, info: { assetIndex: number; leverage: number; isolated: boolean; qtyBefore: string | null; qtyAfter: string | null; request: unknown; response: unknown; nonceMs: number }, signalId: number | null = null) {
   const s = await ctx.settings.getAll();
   const p = (await ctx.db.query(
     `SELECT p.*, sp.portfolio_id, sp.invo_user_id, sp.initial_update_id, sp.base_id, sp.base_short_id AS source_base_short_id
@@ -77,7 +77,8 @@ export async function recordOpenOnInvo(ctx: Ctx, positionId: string, info: { ass
       assetIndex: info.assetIndex,
       entry: { side: p.direction, marginMode: info.isolated ? 'isolated' : 'cross', leverage: info.leverage },
       submission: submission(info),
-      summary: { qtyBefore: info.qtyBefore, qtyAfter: info.qtyAfter, intendedLeverage: info.leverage },
+      // Invo's app leaves out quantities it does not know (a later retry does not)
+      summary: { ...(info.qtyBefore != null ? { qtyBefore: info.qtyBefore } : {}), ...(info.qtyAfter != null ? { qtyAfter: info.qtyAfter } : {}), intendedLeverage: info.leverage },
       mimicMeta: {
         portfolioId: p.portfolio_id,
         creatorInvoUserId: p.invo_user_id,

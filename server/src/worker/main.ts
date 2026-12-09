@@ -20,6 +20,7 @@ import { activePositions } from '../positions/manager.js';
 import { dailyPnl, peakEquity, realizedSince, startOfUtcDay } from '../risk/metrics.js';
 import { exchangeFor } from '../core/context.js';
 import { recordOpenOnInvo } from '../positions/invo-record.js';
+import { checkPaperLiquidations } from '../positions/paper-liquidation.js';
 
 const VERSION = process.env.APP_VERSION ?? '1.0.0';
 
@@ -64,6 +65,8 @@ export async function startWorker(ctx: Ctx, opts: { listen?: boolean; loadCreden
   });
   runner.start({ name: 'signals', interval: () => 1, run: () => processor.drain(50) });
   runner.start({ name: 'order_recovery', interval: () => 30, run: () => recoverInflightOrders(ctx) });
+  // paper mode: simulate Hyperliquid liquidations (prices checked every few seconds)
+  runner.start({ name: 'paper_liquidation', interval: () => 3, run: () => checkPaperLiquidations(ctx) });
   runner.start({
     name: 'reconcile', interval: async () => (await s()).execution.syncIntervalSec,
     run: async () => {
@@ -107,10 +110,19 @@ export async function startWorker(ctx: Ctx, opts: { listen?: boolean; loadCreden
       // refresh Invo token proactively so expiry is detected before it matters
       if (ctx.invo) { try { await ctx.invo.ensureToken(); await ctx.state.markSync('invo', true); } catch (e) { await ctx.state.markSync('invo', false, errMsg(e)); } }
       // retry failed Invo position records (live only, bounded by status)
-      for (const p of (await ctx.db.query(`SELECT id, coin, leverage FROM positions WHERE mode='live' AND status='open' AND invo_record_status='failed' AND invo_record_error NOT LIKE 'missing source%' AND opened_at > now() - interval '1 day'`)).rows) {
+      for (const p of (await ctx.db.query(
+        `SELECT p.id, p.coin, p.leverage, o.hl_action, o.hl_nonce, o.response FROM positions p
+           JOIN LATERAL (SELECT hl_action, hl_nonce, response FROM orders WHERE position_id=p.id AND purpose='open'
+                          AND status IN ('filled','partially_filled') AND hl_action IS NOT NULL ORDER BY created_at LIMIT 1) o ON true
+          WHERE p.mode='live' AND p.status='open' AND p.invo_record_status='failed' AND p.invo_record_error NOT LIKE 'missing source%'
+            AND p.opened_at > now() - interval '1 day'
+            AND (SELECT count(*) FROM invo_reports r WHERE r.position_id=p.id AND r.kind='open') < 5`)).rows) {
         try {
           const a = await exchangeFor(ctx, 'live').getAsset(p.coin);
-          await recordOpenOnInvo(ctx, p.id, { assetIndex: a.index, leverage: Number(p.leverage ?? 1), isolated: true, qtyBefore: '0', qtyAfter: '0', request: null, response: null, nonceMs: Date.now() });
+          await recordOpenOnInvo(ctx, p.id, {
+            assetIndex: a.index, leverage: Number(p.leverage ?? 1), isolated: true, qtyBefore: null, qtyAfter: null,
+            request: p.hl_action, response: p.response?.response ? p.response : null, nonceMs: Number(p.hl_nonce),
+          });
         } catch { /* next round */ }
       }
     },

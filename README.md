@@ -15,7 +15,8 @@ Copies trades from selected traders on [Invo](https://invoapp.com) onto your own
     never retried blindly.
   - Exits are reduce-only, sized from the exchange's real position, and can never flip a
     position to the other side.
-- **Paper mode by default.** Simulated fills at real Hyperliquid prices. Live trading needs
+- **Paper mode by default.** Simulated fills at real Hyperliquid prices, including Hyperliquid-style
+  liquidations of high-leverage positions. Live trading needs
   credentials, a preflight check and an explicit typed confirmation. Deployment never turns it on.
 - **Self-hosted.** Docker Compose runs Postgres, the API, the worker, Caddy (automatic HTTPS) and
   nightly backups. Only ports 80 and 443 are exposed.
