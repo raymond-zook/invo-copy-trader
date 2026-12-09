@@ -23,6 +23,8 @@ export class FakeInvo {
   me = { id: 'me-id', username: 'me' };
   invoFollowing: { id: string; username: string; name?: string; verified?: boolean }[] = [];
   tradeStatus: Record<string, any> = {};
+  /** baseShortId → portfolio id, as /dex/trade reports it (even when the post omits the portfolio) */
+  tradePortfolio: Record<string, string> = {};
   calls: { path: string; body: any }[] = [];
   refreshCalls = 0;
   failPaths = new Map<string, number>(); // path → HTTP status to return
@@ -89,7 +91,7 @@ export class FakeInvo {
       case '/dex/trade': return json({ success: true, data: body.investments.map((i: any) => {
         const st = this.tradeStatus[i.baseShortId];
         const closed = st && st.isOpen === false;
-        return { investmentBaseShortId: i.baseShortId, updates: closed
+        return { investmentBaseShortId: i.baseShortId, portfolioId: this.tradePortfolio[i.baseShortId] ?? null, updates: closed
           ? [{ updateType: 'close', updatedAt: new Date().toISOString(), details: { closePrice: st.closingPrice ?? null, reasonClosed: 'user_closed' } }]
           : [] };
       }) });
@@ -106,15 +108,20 @@ export class FakeInvo {
 
   private postSeq = 0;
   /** Publish a trade post (prepends: feed is newest-first). */
-  post(u: { trader?: string; coin?: string; long?: boolean; lev?: number; entry?: number; size?: number | null; open?: boolean; closing?: number; baseId: string; verified?: boolean; at?: Date }) {
+  post(u: { trader?: string; coin?: string; long?: boolean; lev?: number; entry?: number; size?: number | null; open?: boolean; closing?: number; baseId: string; verified?: boolean; at?: Date;
+    /** portfolio id (default pf-<trader>); showPortfolio:false omits it from the post, like posts from a deleted portfolio */
+    portfolio?: string; portfolioTitle?: string; showPortfolio?: boolean }) {
     const id = `post${++this.postSeq}`;
     const owner = { id: u.trader ?? 'trader1', username: u.trader ?? 'trader1' };
+    const pfId = u.portfolio ?? `pf-${owner.id}`;
+    this.tradePortfolio[`src-${u.baseId}`] = pfId;
     this.feed.unshift({
       id, createdAt: (u.at ?? new Date()).toISOString(), owner,
       update: {
         id: `upd-${id}`, ticker: u.coin ?? 'SOL', directionLong: u.long ?? true, leverage: u.lev ?? 5, entryPrice: u.entry ?? 140,
         closingPrice: u.open === false ? (u.closing ?? 141) : null, isOpen: u.open ?? true, verifiedTrade: u.verified ?? true,
-        baseId: u.baseId, baseShortId: `src-${u.baseId}`, owner, portfolio: { id: `pf-${owner.id}` },
+        baseId: u.baseId, baseShortId: `src-${u.baseId}`, owner,
+        ...(u.showPortfolio === false ? {} : { portfolio: { id: pfId, ...(u.portfolioTitle ? { title: u.portfolioTitle } : {}) } }),
         ...(u.size === null ? {} : { entrySize: u.size ?? 1 }),
       },
     });

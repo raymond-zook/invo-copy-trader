@@ -46,6 +46,18 @@ There are two layers of configuration:
 Per-trader overrides (trader page): sizing mode and amount, max position, leverage cap, allowed
 assets, and copy increases/reductions.
 
+Portfolios to copy (trader page): all of a trader's Invo portfolios (default) or only the ones
+ticked. Only new opens are filtered; copies already open are always followed to the close. Posts
+from deleted portfolios carry no portfolio, so the bot asks `/dex/trade` (which returns the trade's
+`portfolioId`) and skips the trade if it is not in a ticked portfolio or cannot be placed.
+
+Unposted-trade alerts: Invo sometimes notifies followers of a trade without publishing a feed post,
+so it cannot be copied (the portfolio list names the asset only). Every
+`unpostedTradeCheckIntervalSec` the worker compares each followed trader's open-trade assets per
+copied portfolio (`get_users_portfolios`) with the trades the feed delivered, and sends one
+`unposted_trade` notification per asset that stays unexplained for 90 s. The first check is a
+baseline; a second unposted trade in an asset already open is not detected.
+
 ## Risk settings
 
 | Setting | Default | Meaning |
@@ -68,6 +80,7 @@ assets, and copy increases/reductions.
 | `maxRetries` / `retryDelayMs` | 2 / 1500 | Only for the *confirmed* unfilled remainder of an IOC order. |
 | `minTradeUsd` | 11 | Hyperliquid's minimum is $10 of notional. |
 | `feedPollIntervalSec` / `syncIntervalSec` / `sourceExitCheckIntervalSec` | 5 / 30 / 60 | |
+| `unpostedTradeCheckIntervalSec` | 60 | One Invo request per followed trader per check |
 | `reconcileTolerancePct` | 2 | |
 | `invoRecordPositions` | true | Live only. **On:** copies are reported to Invo (open, increase, reduce, close) the way Invo's Mimic does, so they show in your Invo portfolio, and every order carries Invo's builder fee (`HL_BUILDER_*`). **Off:** nothing is reported and orders carry **no** builder fee (paper mode charges it the same way). Read for each execution, so a change applies from the next order. Telegram alerts and automatic closes work either way. |
 

@@ -226,7 +226,30 @@ export class TraderService {
     await this.ctx.events.audit(actor, 'trader.unblacklist', traderId);
   }
 
-  async updateCopySettings(traderId: string, patch: { copyEnabled?: boolean; override?: unknown }, actor: string) {
+  /** A trader's current Invo portfolios with what is selected for copying (null = all). */
+  async portfolios(traderId: string) {
+    const t = (await this.ctx.db.query(
+      `SELECT t.invo_user_id, f.copy_portfolio_ids FROM traders t LEFT JOIN followed_traders f ON f.trader_id=t.id WHERE t.id=$1`, [traderId])).rows[0];
+    if (!t) throw new Error('trader not found');
+    if (!this.ctx.invo) throw new Error('Invo is not connected');
+    const items = (await this.ctx.invo.getUserPortfolios(t.invo_user_id)).filter(p => !p?.ownerId || p.ownerId === t.invo_user_id);
+    return {
+      selected: (t.copy_portfolio_ids ?? null) as string[] | null,
+      portfolios: items.map(p => ({
+        id: String(p.id), title: String(p.title ?? '').trim(), type: p.type ?? null,
+        openTrades: Array.isArray(p.openTrades?.assets) ? p.openTrades.assets.map(String) : [],
+        closedPositions: p.closedPositions ?? null, winRate: p.winRate ?? null, plSnapshot: p.plSnapshot ?? null,
+        avgHoldTimeSeconds: p.avgHoldTimeSeconds ?? null,
+      })),
+    };
+  }
+
+  async updateCopySettings(traderId: string, patch: { copyEnabled?: boolean; override?: unknown; copyPortfolioIds?: string[] | null }, actor: string) {
+    if (patch.copyPortfolioIds !== undefined) {
+      const ids = patch.copyPortfolioIds === null ? null : [...new Set(patch.copyPortfolioIds)];
+      if (ids && !ids.length) throw new Error('choose at least one portfolio, or copy all of them');
+      await this.ctx.db.query('UPDATE followed_traders SET copy_portfolio_ids=$2 WHERE trader_id=$1', [traderId, ids]);
+    }
     if (patch.override !== undefined) {
       const parsed = TraderOverride.safeParse(patch.override);
       if (!parsed.success) throw new Error(parsed.error.issues.map(i => `${i.path.join('.')}: ${i.message}`).join('; '));

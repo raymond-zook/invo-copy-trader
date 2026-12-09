@@ -6,6 +6,7 @@ import { Shell } from '@/components/shell';
 import { Badge, Button, Card, Empty, ErrorBox, Field, KV, Side, Stat, Status, inputCls, pnlTone, useAction, useToast } from '@/components/ui';
 import { UnfollowDialog } from '@/components/trader-actions';
 import { useApi } from '@/lib/hooks';
+import { PortfolioChoice } from '@/components/portfolio-choice';
 import { api, duration, fmtNum, fmtPct, fmtTime, fmtUsd } from '@/lib/api';
 
 function Overrides({ trader, onSaved, toast }: { trader: any; onSaved: () => void; toast: (m: string, k?: 'ok' | 'err') => void }) {
@@ -95,6 +96,7 @@ function TraderDetail() {
               </div>
             </Card>
           )}
+          {followed && <PortfolioChoice trader={t} onSaved={reload} toast={toast} />}
           {followed && <Overrides trader={t} onSaved={reload} toast={toast} />}
           <Card title="Copied positions">
             {data.copies.length === 0 ? <Empty>No copied positions.</Empty> : (

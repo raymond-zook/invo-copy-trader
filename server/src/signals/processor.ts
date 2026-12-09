@@ -210,6 +210,36 @@ export class SignalProcessor {
     };
   }
 
+  /**
+   * A trader can be limited to chosen portfolios (followed_traders.copy_portfolio_ids; NULL = all).
+   * Posts from deleted portfolios carry no portfolio, so it is looked up with /dex/trade, which
+   * returns the trade's portfolioId. When it cannot be determined the trade is not copied.
+   * Not notified: skipping a portfolio is the user's choice, and a martingale ladder would spam.
+   */
+  private async portfolioCheck(s: SignalRow, traderId: string, sourcePositionId: string): Promise<{ result: 'ok' } | { result: 'skip' | 'retry'; reason: string }> {
+    const sel: string[] | null = (await this.ctx.db.query(`SELECT copy_portfolio_ids FROM followed_traders WHERE trader_id=$1`, [traderId])).rows[0]?.copy_portfolio_ids ?? null;
+    if (!sel) return { result: 'ok' };
+    let pf = s.portfolio_id;
+    if (!pf && this.ctx.invo && s.source_base_short_id) {
+      try {
+        const r: any = await this.ctx.invo.getTradeUpdates([{ baseShortId: s.source_base_short_id, mimicStartedAt: (s.signal_time ?? s.detected_at).toISOString() }]);
+        const items: any[] = Array.isArray(r?.data) ? r.data : [];
+        const hit = items.find(i => i?.investmentBaseShortId === s.source_base_short_id);
+        pf = hit?.portfolioId != null ? String(hit.portfolioId) : null;
+      } catch (e) {
+        if (s.attempts < 4) return { result: 'retry', reason: `asking Invo which portfolio the trade is in failed: ${errMsg(e)}` };
+      }
+      if (pf) {
+        await this.ctx.db.query(`UPDATE signals SET portfolio_id=$2 WHERE id=$1`, [s.id, pf]);
+        await this.ctx.db.query(`UPDATE source_positions SET portfolio_id=COALESCE(portfolio_id,$2) WHERE id=$1`, [sourcePositionId, pf]);
+      }
+    }
+    if (!pf) return { result: 'skip', reason: 'could not tell which portfolio this trade is in; this trader is limited to chosen portfolios' };
+    if (sel.includes(pf)) return { result: 'ok' };
+    const title = String(s.raw?.update?.portfolio?.title ?? '').trim();
+    return { result: 'skip', reason: `${title ? `portfolio "${title}"` : `a portfolio (${pf})`} is not one you chose to copy for this trader` };
+  }
+
   // ───────────────────────────── entries ─────────────────────────────
 
   private async entryContext(mode: TradingMode, coin: string) {
@@ -231,6 +261,9 @@ export class SignalProcessor {
     if (copies.some(p => p.mode === mode)) return this.finish(s.id, 'ignored', 'duplicate open: source position already copied');
     if (mode === 'live' && !st.trading.liveConfirmed) pre.push('live trading not confirmed in settings');
     if (pre.length) return this.reject(s, pre, {}, ts.followed);
+    const pf = await this.portfolioCheck(s, trader.id, sourcePositionId);
+    if (pf.result === 'retry') return this.defer(s.id, pf.reason, 15);
+    if (pf.result === 'skip') return this.finish(s.id, 'ignored', pf.reason);
 
     const tState = await this.ctx.state.getTradingState();
     let ctxData;

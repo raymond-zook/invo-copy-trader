@@ -89,6 +89,17 @@ describe('API behaviour', () => {
     expect(JSON.parse(u.body).status).toBe('done');
     expect(JSON.parse((await app.inject({ method: 'GET', url: '/api/traders?filter=followed', headers: H() })).body)).toHaveLength(0);
   });
+  it('a trader can be limited to chosen portfolios (and back to all)', async () => {
+    await withWorker(app.inject({ method: 'POST', url: '/api/traders/follow', headers: H(), payload: { invoUserId: 'alice-123' } }));
+    const id = JSON.parse((await app.inject({ method: 'GET', url: '/api/traders?filter=followed', headers: H() })).body)[0].id;
+    const set = (copyPortfolioIds: unknown) => app.inject({ method: 'PATCH', url: `/api/traders/${id}/settings`, headers: H(), payload: { copyPortfolioIds } });
+    expect((await set([])).statusCode).toBe(400);
+    expect((await set(['pf-1', 'pf-1', 'pf-2'])).statusCode).toBe(200);
+    const get = async () => JSON.parse((await app.inject({ method: 'GET', url: `/api/traders/${id}`, headers: H() })).body).trader.copy_portfolio_ids;
+    expect(await get()).toEqual(['pf-1', 'pf-2']);
+    expect((await set(null)).statusCode).toBe(200);
+    expect(await get()).toBeNull();
+  });
   it('emergency stop requires explicit confirmation', async () => {
     const r = await app.inject({ method: 'POST', url: '/api/control/emergency-stop', headers: H(), payload: {} });
     expect(r.statusCode).toBe(400);

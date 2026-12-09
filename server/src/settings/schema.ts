@@ -89,6 +89,8 @@ export const ExecutionSettings = z.object({
   syncIntervalSec: z.number().int().min(5).max(3600).default(30),
   feedPollIntervalSec: z.number().int().min(2).max(300).default(5),
   sourceExitCheckIntervalSec: z.number().int().min(10).max(3600).default(60),
+  /** how often to look for trades a followed trader opened without posting them (alert only) */
+  unpostedTradeCheckIntervalSec: z.number().int().min(30).max(3600).default(60),
   /** record copied positions on Invo (/dex/position/create|close). Live mode only. */
   invoRecordPositions: z.boolean().default(true),
   /** reconciliation tolerance as fraction of position size */
@@ -98,7 +100,7 @@ export const ExecutionSettings = z.object({
 export const NOTIFICATION_EVENTS = [
   'trader_followed', 'source_signal', 'trade_copied', 'trade_rejected', 'execution_failed',
   'position_closed', 'daily_summary', 'loss_threshold', 'api_failure', 'auth_expired',
-  'worker_crash', 'emergency_stop', 'reconcile_mismatch',
+  'worker_crash', 'emergency_stop', 'reconcile_mismatch', 'unposted_trade',
 ] as const;
 export type NotificationEvent = typeof NOTIFICATION_EVENTS[number];
 
