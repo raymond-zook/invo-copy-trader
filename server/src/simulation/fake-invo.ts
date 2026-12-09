@@ -1,6 +1,7 @@
 /**
  * In-memory fake of the Invo endpoints used by the app, served through the REAL InvoClient
- * via an injected fetch. Response shapes follow the original repository's usage.
+ * via an injected fetch. Response shapes follow the original repository's usage and, for the user
+ * search/lookup/portfolio endpoints, responses observed from the real API.
  */
 function jwt(payload: object) {
   const b = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url');
@@ -14,6 +15,10 @@ export class FakeInvo {
   feed: any[] = [];          // newest first
   portfolios: any[] = [];
   honourUserFilter = false;
+  /** Known users for search/get_user. When `identityUsers` is true (default), any unknown name or id
+   *  resolves to a user whose id equals that name, so simple test ids like 'alice' keep working. */
+  users: { id: string; username: string; name?: string; verified?: boolean }[] = [];
+  identityUsers = true;
   tradeStatus: Record<string, any> = {};
   calls: { path: string; body: any }[] = [];
   refreshCalls = 0;
@@ -47,6 +52,23 @@ export class FakeInvo {
         // Real Invo was observed to ignore `userId` and return the general list; model that by default.
         if (body.filter === 'user' && this.honourUserFilter) return json({ items: this.portfolios.filter(p => p.ownerId === body.userId) });
         return json({ items: this.portfolios });
+      }
+      case '/v1_0/search/users': {
+        const q = String(body.query ?? '').toLowerCase();
+        return json({ success: true, error: null, users: this.users.filter(x => x.username.toLowerCase().includes(q) || (x.name ?? '').toLowerCase().includes(q)), processingTimeMs: 1 });
+      }
+      case '/v1_0/users/get_user': {
+        const found = body.usersUsername != null
+          ? this.users.find(x => x.username.toLowerCase() === String(body.usersUsername).toLowerCase())
+          : this.users.find(x => x.id === body.userId);
+        const key = body.usersUsername ?? body.userId;
+        const user = found ?? (this.identityUsers && key ? { id: key, username: key } : null);
+        return user ? json({ success: true, error: null, user }) : json({ success: false, error: { msg: 'User not found' } }, 404);
+      }
+      case '/v1_0/portfolios/v2/get_users_portfolios': {
+        // this endpoint DOES scope to the user, but omits percentChange / liquidated / followerCount
+        const strip = ({ percentChange, liquidated, followerCount, currentWinStreak, ...rest }: any) => rest;
+        return json({ portfolios: this.portfolios.filter(p => p.ownerId === body.userId).map(strip) });
       }
       case '/v1_0/users/follow': case '/v1_0/users/unfollow': return json({ success: true });
       case '/dex/position/create': return json({ data: { baseShortId: `our${++this.seq}` } });

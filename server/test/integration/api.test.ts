@@ -106,4 +106,18 @@ describe('API behaviour', () => {
     const r2 = JSON.parse((await app.inject({ method: 'GET', url: '/api/positions', headers: H() })).body);
     expect(r2.items[0].exchange.szi).toBe(0.3);
   });
+  it('trader search goes through the worker and validates input', async () => {
+    t.invo.users = [{ id: 'id-1', username: 'whale_hunter', name: 'Whale', verified: true }];
+    const bad = await app.inject({ method: 'GET', url: '/api/traders/search?q=a', headers: H() });
+    expect(bad.statusCode).toBe(400);
+    const r = await withWorker(app.inject({ method: 'GET', url: '/api/traders/search?q=whale', headers: H() }));
+    expect(r.statusCode).toBe(200);
+    const body = JSON.parse(r.body);
+    expect(body.status).toBe('done');
+    expect(body.result).toEqual([expect.objectContaining({ invoUserId: 'id-1', username: 'whale_hunter', following: false })]);
+    const f = await withWorker(app.inject({ method: 'POST', url: '/api/traders/follow', headers: H(), payload: { invoUserId: '@whale_hunter' } }));
+    expect(JSON.parse(f.body).status).toBe('done');
+    const list = JSON.parse((await app.inject({ method: 'GET', url: '/api/traders?filter=followed', headers: H() })).body);
+    expect(list.map((x: any) => x.invo_user_id)).toContain('id-1');
+  });
 });

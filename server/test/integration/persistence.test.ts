@@ -53,11 +53,13 @@ describe('Invo follow / discovery integration (fake Invo HTTP)', () => {
     const mk = (id: string, name: string, closed: number) => ({ id: `pf-${id}`, ownerId: id, owner: { username: name }, closedPositions: closed, wonPositions: closed - 10, lostPositions: 10, winRate: 90, percentChange: 500, liquidated: false, createdAt: '2025-01-01T00:00:00Z' });
     // the fake behaves like real Invo: the 'user' filter returns everyone's portfolios
     t.invo.portfolios = [mk('star-id', 'star', 3000), mk('bob-id', 'bob', 150)];
+    t.invo.users = [{ id: 'nobody-id', username: 'nobody' }];
     await follow(t, 'bob-id');
     await follow(t, 'nobody-id');
     const rows = (await t.db.query(`SELECT invo_user_id, username, stats->>'ownerId' AS owner, primary_portfolio_id FROM traders ORDER BY invo_user_id`)).rows;
     expect(rows.find(r => r.invo_user_id === 'bob-id')).toMatchObject({ username: 'bob', owner: 'bob-id', primary_portfolio_id: 'pf-bob-id' });
-    expect(rows.find(r => r.invo_user_id === 'nobody-id')).toMatchObject({ username: null, owner: null, primary_portfolio_id: null }); // NOT 'star'
+    // no portfolio of their own: real username from Invo, no stats — never 'star'
+    expect(rows.find(r => r.invo_user_id === 'nobody-id')).toMatchObject({ username: 'nobody', owner: null, primary_portfolio_id: null });
   });
   it('following by a known username resolves to that trader\'s id', async () => {
     await new TraderService(t.ctx).upsertTrader('carol-uuid', 'CarolTrades');
@@ -65,6 +67,41 @@ describe('Invo follow / discovery integration (fake Invo HTTP)', () => {
     const row = (await t.db.query(`SELECT invo_user_id FROM traders WHERE id=$1`, [r.traderId])).rows[0];
     expect(row.invo_user_id).toBe('carol-uuid');
     expect(t.invo.calls.find(c => c.path === '/v1_0/users/follow')?.body).toEqual({ objectId: 'carol-uuid' });
+  });
+  it('follow by username (with or without @) resolves the real id through Invo', async () => {
+    t.invo.identityUsers = false;
+    t.invo.users = [{ id: 'e4880f63-cf60-4027-8721-3b57a364534c', username: 'LazyLegendX', name: 'Lazylegend', verified: true }];
+    const r = await follow(t, '@lazylegendx');
+    const row = (await t.db.query(`SELECT invo_user_id, username FROM traders WHERE id=$1`, [r.traderId])).rows[0];
+    expect(row).toEqual({ invo_user_id: 'e4880f63-cf60-4027-8721-3b57a364534c', username: 'LazyLegendX' });
+    expect(t.invo.calls.find(c => c.path === '/v1_0/users/follow')?.body).toEqual({ objectId: 'e4880f63-cf60-4027-8721-3b57a364534c' });
+    // unknown username → clear error, nothing followed
+    await expect(follow(t, 'no_such_trader')).rejects.toThrow(/No Invo user named "no_such_trader"/);
+    expect((await t.db.query(`SELECT count(*)::int c FROM followed_traders`)).rows[0].c).toBe(1);
+  });
+  it('search returns Invo users annotated with follow / blacklist status', async () => {
+    t.invo.users = [
+      { id: 'u1', username: 'inquisitor', name: 'Inquisitor', verified: true },
+      { id: 'u2', username: 'inquestra' },
+      { id: 'u3', username: 'someone_else' },
+    ];
+    const svc = new TraderService(t.ctx);
+    await svc.follow('u1', 'manual', 'test');
+    const r = await svc.search('@inq');
+    expect(r.map(x => x.username)).toEqual(['inquisitor', 'inquestra']);
+    expect(r[0]).toMatchObject({ invoUserId: 'u1', following: true, verified: true, blacklisted: false });
+    expect(r[1]).toMatchObject({ invoUserId: 'u2', following: false, traderId: null });
+    expect(t.invo.calls.find(c => c.path === '/v1_0/search/users')?.body).toEqual({ query: 'inq' });
+    await expect(svc.search('a')).rejects.toThrow(/at least 2/);
+  });
+  it('stats from the per-user endpoint keep return/liquidation already known from discovery', async () => {
+    const pf = { id: 'pf-x', ownerId: 'x-id', owner: { username: 'x' }, closedPositions: 120, wonPositions: 100, lostPositions: 20, winRate: 83, percentChange: 900, liquidated: false, createdAt: '2025-01-01T00:00:00Z' };
+    t.invo.portfolios = [pf];
+    await new DiscoveryService(t.ctx).run('manual');                  // trending list → has percentChange
+    pf.closedPositions = 130;                                          // newer data via per-user endpoint
+    await new TraderService(t.ctx).refreshStats('x-id');
+    const st = (await t.db.query(`SELECT stats FROM traders WHERE invo_user_id='x-id'`)).rows[0].stats;
+    expect(st).toMatchObject({ closedPositions: 130, percentChange: 900, liquidated: false });
   });
   it('discovery scores and stores candidates, auto-follows within limits, skips blacklisted', async () => {
     const mk = (id: string, wr: number) => ({ id: `pf-${id}`, ownerId: id, owner: { username: id }, closedPositions: 200, wonPositions: 180, lostPositions: 20, winRate: wr, percentChange: 1000, liquidated: false, createdAt: '2025-01-01T00:00:00Z' });

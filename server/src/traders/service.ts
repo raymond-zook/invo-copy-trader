@@ -17,19 +17,39 @@ export class TraderService {
       [invoUserId, username ?? null])).rows[0];
   }
 
-  /** Look up a trader's portfolios via the existing get_portfolios_pl 'user' filter and store stats. */
+  /**
+   * Refresh a trader's name and stats from Invo. Uses the per-user portfolio list Invo's own app uses
+   * (/portfolios/v2/get_users_portfolios). Only portfolios OWNED by this trader are ever attributed
+   * (the older get_portfolios_pl 'user' filter ignores userId and returns the trending list).
+   * Fields that response lacks (percentChange, liquidated…) are kept from an earlier discovery scan
+   * of the same portfolio, otherwise left unknown.
+   */
   async refreshStats(invoUserId: string) {
     if (!this.ctx.invo) return null;
-    const data = await this.ctx.invo.discoverTraders('user', 1, 10, invoUserId);
-    const items: any[] = Array.isArray(data?.items) ? data.items : [];
-    // Invo has been observed to IGNORE the userId on this request and return the general trending
-    // list. Only a portfolio actually owned by this trader may be attributed to them.
+    const invo = this.ctx.invo;
+    let items: any[] = [];
+    try { items = await invo.getUserPortfolios(invoUserId); } catch { /* fall back below */ }
+    if (!items.length) {
+      const data = await invo.discoverTraders('user', 1, 10, invoUserId);
+      items = Array.isArray(data?.items) ? data.items : [];
+    }
     const own = items
       .map(normalizeStats)
       .filter((st): st is NonNullable<typeof st> => st !== null && st.ownerId === invoUserId)
       .sort((a, b) => (b.closedPositions ?? 0) - (a.closedPositions ?? 0));
-    const stats = own[0];
-    if (!stats) return null;
+    let stats = own[0];
+    if (!stats) {
+      // no portfolio: still record the real username
+      const u = await invo.getUser({ userId: invoUserId }).catch(() => null);
+      if (u?.username) await this.ctx.db.query(`UPDATE traders SET username=$2, updated_at=now() WHERE invo_user_id=$1`, [invoUserId, u.username]);
+      return null;
+    }
+    const prev = (await this.ctx.db.query(`SELECT stats FROM traders WHERE invo_user_id=$1`, [invoUserId])).rows[0]?.stats;
+    if (prev && prev.portfolioId === stats.portfolioId) {
+      const merged: any = { ...stats };
+      for (const [k, v] of Object.entries(prev)) if (merged[k] === null || merged[k] === undefined) merged[k] = v;
+      stats = merged;
+    }
     const criteria = (await this.ctx.settings.getAll()).discovery;
     const q = qualify(stats, criteria);
     await this.ctx.db.query(
@@ -40,21 +60,54 @@ export class TraderService {
   }
 
   /**
-   * Invo identifies users by id (a UUID), not username, and has no search endpoint. If a username
-   * of a trader we already know (e.g. from discovery) is entered, use that trader's id.
+   * Accepts an Invo user id OR a username (with or without @). Invo posts carry ids, so a username
+   * must be resolved: first against traders we already know, then with Invo's exact username lookup
+   * (/users/get_user). Throws if a username cannot be found.
    */
   async resolveId(input: string): Promise<string> {
-    const exact = (await this.ctx.db.query(`SELECT 1 FROM traders WHERE invo_user_id=$1 AND username IS DISTINCT FROM $1`, [input])).rows[0];
-    if (exact) return input;
+    const raw = input.trim().replace(/^@/, '');
+    const known = (await this.ctx.db.query(`SELECT invo_user_id FROM traders WHERE invo_user_id=$1 AND username IS DISTINCT FROM $1`, [raw])).rows[0];
+    if (known) return raw;
+    const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (UUID.test(raw)) return raw.toLowerCase();
     const byName = (await this.ctx.db.query(
-      `SELECT invo_user_id FROM traders WHERE lower(username)=lower($1) AND invo_user_id<>$1 ORDER BY updated_at DESC LIMIT 1`, [input])).rows[0];
-    return byName ? byName.invo_user_id : input;
+      `SELECT invo_user_id FROM traders WHERE lower(username)=lower($1) AND invo_user_id<>$1 ORDER BY updated_at DESC LIMIT 1`, [raw])).rows[0];
+    if (byName) return byName.invo_user_id;
+    if (this.ctx.invo) {
+      const u = await this.ctx.invo.getUser({ username: raw });
+      if (!u?.id) throw new Error(`No Invo user named "${raw}"`);
+      await this.upsertTrader(u.id, u.username);
+      return u.id;
+    }
+    return raw; // offline (no Invo credentials): keep previous behaviour
+  }
+
+  /** Search Invo users by (partial) username/name, annotated with our follow/blacklist status. */
+  async search(query: string) {
+    const q = query.trim().replace(/^@/, '');
+    if (q.length < 2) throw new Error('type at least 2 characters');
+    if (!this.ctx.invo) throw new Error('Invo credentials not configured (Settings → Connections)');
+    const users = (await this.ctx.invo.searchUsers(q)).slice(0, 25);
+    const ids = users.map(u => u.id);
+    const local = ids.length ? (await this.ctx.db.query(
+      `SELECT t.id AS trader_id, t.invo_user_id, f.status AS follow_status, (b.trader_id IS NOT NULL) AS blacklisted
+       FROM traders t LEFT JOIN followed_traders f ON f.trader_id=t.id LEFT JOIN blacklisted_traders b ON b.trader_id=t.id
+       WHERE t.invo_user_id = ANY($1)`, [ids])).rows : [];
+    const byId = new Map(local.map((r: any) => [r.invo_user_id, r]));
+    return users.map(u => {
+      const l: any = byId.get(u.id);
+      return {
+        invoUserId: u.id, username: u.username, name: u.name ?? null, verified: !!u.verified, isPrivate: !!u.isPrivate,
+        avatarUrl: u.ownerAvatarUrl ?? null, avatarColor: u.ownerAvatarColor ?? null,
+        traderId: l?.trader_id ?? null, following: l?.follow_status === 'active', blacklisted: !!l?.blacklisted,
+      };
+    });
   }
 
   /** Follow in the app AND on Invo (the Invo follow is what puts their trades in our "following" feed). */
   async follow(invoUserId: string, source: 'manual' | 'auto', actor: string) {
-    if (!/^[A-Za-z0-9_-]{3,128}$/.test(invoUserId)) throw new Error('invalid Invo user id');
     invoUserId = await this.resolveId(invoUserId);
+    if (!/^[A-Za-z0-9_.-]{2,128}$/.test(invoUserId)) throw new Error('invalid Invo user id');
     const blk = (await this.ctx.db.query(
       `SELECT 1 FROM blacklisted_traders b JOIN traders t ON t.id=b.trader_id WHERE t.invo_user_id=$1`, [invoUserId])).rows[0];
     if (blk && source === 'auto') throw new Error('trader is blacklisted');

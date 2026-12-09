@@ -51,7 +51,7 @@ original audit is in [AUDIT.md](AUDIT.md).
   signal age, free margin, a pause after N consecutive API failures, emergency stop (close_all or
   halt_only), and three trading states.
 - **Traders.**
-  - Follow by ID.
+  - Search Invo users by username (Invo's own search) and follow from the results; follow by username or ID.
   - Three unfollow policies (the default is manage_until_close).
   - Blacklist.
   - Discovery that keeps the original criteria and is fail-closed.
@@ -86,7 +86,6 @@ original audit is in [AUDIT.md](AUDIT.md).
 | Live order round trip on Hyperliquid testnet | Test written; **skipped** because no testnet agent key was available. The public testnet info API tests **did** run against the real network and pass. |
 | Mainnet live trading | Not exercised, by design. |
 | Proportional sizing | Implemented, but Invo exposes no source equity, so in practice it **rejects** every trade. Use `fixed_usd` or `pct_account`. |
-| Trader search by name | Invo has no search endpoint, so traders are added by user ID or through discovery. |
 | Multi-user / 2FA | Single admin user only. |
 | Telegram delivery to a real bot | The outbox, per-event toggles, retries and secret scrubbing are tested against a mocked Telegram API (`integration/notifications`); no real bot was used. |
 | Nightly backup timing | The loop script is in place, but it was not observed firing at 03:00. Manual backup and restore were tested on the Docker stack. |
@@ -127,6 +126,10 @@ Other verification performed:
 - **Invo (unofficial, reverse-engineered):**
   - `GET /v1_0/auth/refresh_token`, `posts/get_feed`, `get_portfolios_pl`, follow and unfollow,
     `/dex/trade`, `/dex/position/create`, `/dex/position/close`.
+  - Added later for username search: `/v1_0/search/users`, `/v1_0/users/get_user`,
+    `/v1_0/portfolios/v2/get_users_portfolios`. These were not invented: their request shapes come
+    from Invo's own web app (`app.invoapp.com/main.dart.js`), and each was verified against the live
+    API with a real account (read-only calls).
   - Headers `x-app-version: 0.0.75` and `x-platform: web`.
   - Invo may change any of these without notice.
 - **Hyperliquid:** `POST /info` (meta, allMids, clearinghouseState, orderStatus, userFillsByTime,

@@ -24,7 +24,7 @@
 
 | Module | Role |
 |---|---|
-| `invo/client.ts` | Client for the existing, reverse-engineered Invo endpoints only (refresh token, feed, portfolios, follow and unfollow, `/dex/trade`, `/dex/position/create\|close`). Refreshes the token proactively and once on a 401. |
+| `invo/client.ts` | Client for reverse-engineered Invo endpoints only (refresh token, feed, portfolios, user search and lookup, follow and unfollow, `/dex/trade`, `/dex/position/create\|close`). Every request shape comes from the original code or from Invo's own web app. Refreshes the token proactively and once on a 401. |
 | `invo/parse.ts` | Feed post → normalized signal. Coin normalization (`-PERP`, `k` prefixes). Builds the `source_event_key`. |
 | `signals/monitor.ts` | Polls the feed. On first run it records a baseline (history is never replayed). Pages back to fill gaps. Inserts signals idempotently (`ON CONFLICT DO NOTHING`). |
 | `signals/processor.ts` | The signal state machine. Classifies each event against the stored source position (open / increase / reduce / close), then sizes it, risk-checks it and executes it. |
@@ -37,7 +37,7 @@
 | `hyperliquid/signer.ts` | Self-contained L1 action signing (msgpack + keccak + EIP-712). Byte-identical to the official SDK (see the unit test). |
 | `hyperliquid/client.ts` | Info queries and the live exchange adapter (orders, leverage, cloid lookup, fills, builder fee). |
 | `exchange/paper.ts` | Paper exchange persisted in Postgres, priced from real mids. Enforces reduce-only and margin. Supports fault injection for tests. |
-| `traders/`, `discovery/` | Follow, unfollow (three policies), blacklist, per-trader overrides; discovery scoring with fail-closed qualification. |
+| `traders/`, `discovery/` | Username search (Invo `search/users`), username → id resolution (`users/get_user`), per-trader stats (`portfolios/v2/get_users_portfolios`), follow, unfollow (three policies), blacklist, per-trader overrides; discovery scoring with fail-closed qualification. |
 | `crypto/` | AES-256-GCM credential vault, scrypt passwords. |
 | `notifications/telegram.ts` | Outbox-based Telegram delivery with per-event toggles. |
 

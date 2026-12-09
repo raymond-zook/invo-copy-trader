@@ -2,8 +2,9 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { Shell } from '@/components/shell';
-import { Badge, Button, Card, Empty, ErrorBox, Field, Status, Tabs, inputCls, pnlTone, useAction, useToast } from '@/components/ui';
+import { Badge, Button, Card, Empty, ErrorBox, Status, Tabs, pnlTone, useAction, useToast } from '@/components/ui';
 import { UnfollowDialog } from '@/components/trader-actions';
+import { TraderSearch } from '@/components/trader-search';
 import { useApi } from '@/lib/hooks';
 import { ago, api, fmtNum, fmtPct, fmtUsd } from '@/lib/api';
 
@@ -18,16 +19,16 @@ export default function Traders() {
   const settings = useApi<any>('/settings');
   const { toast, toastEl } = useToast();
   const { busy, run } = useAction(toast);
-  const [id, setId] = useState('');
   const [dlg, setDlg] = useState<{ t: any; mode: 'unfollow' | 'blacklist' } | null>(null);
 
-  const follow = async (invoUserId: string) => {
+  const follow = async (invoUserId: string): Promise<boolean> => {
     const r: any = await run(`f:${invoUserId}`, () => api('/traders/follow', { method: 'POST', body: { invoUserId } }));
-    if (r) {
-      const st = r.result?.invoFollowStatus;
-      toast(st === 'ok' ? 'Followed (also on Invo)' : `Followed in app — Invo follow ${st}: ${r.result?.invoError ?? ''}`, st === 'ok' ? 'ok' : 'err');
-      setId(''); void reload();
-    }
+    if (!r) return false;
+    if (r.status !== 'done') { toast('Follow is still processing…'); return false; }
+    const st = r.result?.invoFollowStatus;
+    toast(st === 'ok' ? 'Followed (also on Invo)' : `Followed in app — Invo follow ${st}: ${r.result?.invoError ?? ''}`, st === 'ok' ? 'ok' : 'err');
+    void reload();
+    return true;
   };
   const d = settings.data?.discovery;
   const lastRun = runs.data?.[0];
@@ -37,11 +38,8 @@ export default function Traders() {
       {toastEl}
       {dlg && <UnfollowDialog trader={dlg.t} mode={dlg.mode} toast={toast} onDone={reload} onClose={() => setDlg(null)} />}
       <div className="grid gap-4 lg:grid-cols-2">
-        <Card title="Follow a trader">
-          <form className="flex gap-2" onSubmit={e => { e.preventDefault(); if (id.trim()) void follow(id.trim()); }}>
-            <div className="flex-1"><Field label="Invo user ID" hint="The trader's Invo user id (from their profile / discovery). Invo has no public search API — use discovery to browse."><input className={inputCls} value={id} onChange={e => setId(e.target.value)} placeholder="e.g. 8f14e45f-…" /></Field></div>
-            <div className="pt-5"><Button type="submit" variant="primary" busy={busy === `f:${id.trim()}`}>Follow</Button></div>
-          </form>
+        <Card title="Find & follow a trader">
+          <TraderSearch onFollow={follow} busyKey={busy} />
         </Card>
         <Card title="Automatic discovery" action={<Button busy={busy === 'disc'} onClick={async () => { const r: any = await run('disc', () => api('/discovery/run', { method: 'POST' })); if (r) { toast(r.status === 'done' ? `Scanned ${r.result.scanned}, qualified ${r.result.qualified}, auto-followed ${r.result.autoFollowed}` : 'Discovery still running…'); void reload(); void runs.reload(); setFilter('qualified'); } }}>Run discovery now</Button>}>
           <div className="flex flex-wrap gap-2 text-xs">
@@ -59,7 +57,7 @@ export default function Traders() {
         { value: 'pending', label: 'Pending evaluation' }, { value: 'blacklisted', label: 'Blacklisted' }, { value: 'unfollowed', label: 'Unfollowed' },
       ]} />
       <ErrorBox error={error} />
-      {data && data.length === 0 && <Empty>{filter === 'followed' ? 'You are not following anyone yet. Add a trader by Invo user ID or run discovery.' : 'Nothing here.'}</Empty>}
+      {data && data.length === 0 && <Empty>{filter === 'followed' ? 'You are not following anyone yet. Search for a trader by username above, or run discovery.' : 'Nothing here.'}</Empty>}
       <div className="grid gap-3 md:grid-cols-2">
         {data?.map(t => {
           const s = t.stats ?? {};

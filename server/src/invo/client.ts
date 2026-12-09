@@ -10,6 +10,15 @@ import { scrubSecrets } from '../lib/logger.js';
  *  - refresh-token expiry detection surfaced as InvoAuthError (→ user alert)
  *  - secrets scrubbed from error messages
  */
+export interface InvoUserSummary {
+  id: string; username: string; name?: string | null; verified?: boolean; isPrivate?: boolean;
+  ownerAvatarUrl?: string | null; ownerAvatarColor?: string | null; isFollower?: boolean;
+}
+export interface InvoUser extends InvoUserSummary {
+  bio?: string | null; followersCount?: number; followingCount?: number; isFollowing?: boolean;
+  isMasterTrader?: boolean; createdAt?: string; active?: boolean;
+}
+
 export class InvoApiError extends Error {
   constructor(message: string, readonly status: number, readonly path: string) { super(message); }
 }
@@ -160,6 +169,29 @@ export class InvoClient {
   }
   getFeed(filter: 'trending' | 'following' | 'all', lastPostId: string | null = null, itemLimit = 50) {
     return this.post('/v1_0/posts/get_feed', { filter: { filter, assetTypes: [] }, params: { lastPostId, itemLimit } });
+  }
+
+  // ── Users ── (request shapes taken from Invo's own web app, app.invoapp.com main.dart.js)
+  /** Invo's search box: partial match on username/name → { users: InvoUserSummary[] } */
+  async searchUsers(query: string): Promise<InvoUserSummary[]> {
+    const r: any = await this.post('/v1_0/search/users', { query });
+    return Array.isArray(r?.users) ? r.users : [];
+  }
+  /** Exact lookup by username or id. Returns null when Invo answers 404 "User not found". */
+  async getUser(by: { username: string } | { userId: string }): Promise<InvoUser | null> {
+    const body = 'username' in by ? { userId: null, usersUsername: by.username } : { userId: by.userId, usersUsername: null };
+    try {
+      const r: any = await this.post('/v1_0/users/get_user', body);
+      return r?.user ?? null;
+    } catch (e) {
+      if (e instanceof InvoApiError && e.status === 404) return null;
+      throw e;
+    }
+  }
+  /** One user's portfolios with closed/won/lost/winRate (no percentChange/liquidated in this response). */
+  async getUserPortfolios(userId: string, page = 1, size = 20): Promise<any[]> {
+    const r: any = await this.post('/v1_0/portfolios/v2/get_users_portfolios', { userId, params: { isDeleted: false, page, size } });
+    return Array.isArray(r?.portfolios) ? r.portfolios : [];
   }
 
   // ── Social ──

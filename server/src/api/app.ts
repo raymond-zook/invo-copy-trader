@@ -179,8 +179,15 @@ export async function buildApp({ db, env }: ApiDeps): Promise<{ app: FastifyInst
       },
     };
   });
-  app.post('/api/traders/follow', async req => cmd(req, 'follow', z.object({ invoUserId: z.string().trim().regex(/^[A-Za-z0-9_-]{3,128}$/, 'invalid Invo user id') }).parse(req.body)));
-  app.post('/api/traders/lookup', async req => cmd(req, 'lookup_trader', z.object({ invoUserId: z.string().trim().regex(/^[A-Za-z0-9_-]{3,128}$/) }).parse(req.body)));
+  // invoUserId may be an Invo user id OR a username (optionally prefixed with @); the worker resolves it.
+  const idOrUsername = z.string().trim().regex(/^@?[A-Za-z0-9_.-]{2,128}$/, 'enter an Invo username or user id');
+  app.post('/api/traders/follow', async req => cmd(req, 'follow', z.object({ invoUserId: idOrUsername }).parse(req.body), 20_000));
+  app.post('/api/traders/lookup', async req => cmd(req, 'lookup_trader', z.object({ invoUserId: idOrUsername }).parse(req.body)));
+  // Read-only search of Invo users (via the worker, which holds the Invo session). Not audited: no side effects.
+  app.get('/api/traders/search', async req => {
+    const { q } = z.object({ q: z.string().trim().min(2, 'type at least 2 characters').max(64) }).parse(req.query);
+    return dispatch(db, 'search_traders', { query: q }, actor(req), 15_000);
+  });
   app.post('/api/traders/:id/unfollow', async req => {
     const { id } = z.object({ id: uuid }).parse(req.params);
     const b = z.object({ policy: z.enum(['manage_until_close', 'close_immediately', 'manual_review']).default('manage_until_close') }).parse(req.body ?? {});
