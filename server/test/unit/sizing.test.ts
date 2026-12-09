@@ -1,57 +1,87 @@
 import { describe, expect, it } from 'vitest';
-import { sizeAdjustment, sizeNewPosition, type SizingParams } from '../../src/copy/sizing.js';
+import { fitWithinTraderLimit, sizeAdjustment, sizeNewPosition, type SizingParams } from '../../src/copy/sizing.js';
 
 const P: SizingParams = { mode: 'fixed_usd', fixedUsd: 50, pctAccount: 10, multiplier: 2, proportionalPct: 100, maxPositionUsd: 500, sizeOverCapPolicy: 'reject', minTradeUsd: 11 };
 const noSrc = { size: null, sizeBefore: null, equity: null };
 
-const TIERS = { openPositions: 4, winRatePct: 85, highPct: 20, lowPct: 10, busyPct: 15, busyLowPct: 15 };
+const TIERS = { openPositions: 4, winRatePct: 85, highPct: 20, lowPct: 10, busyPct: 25, busyLowPct: 10 };
 const T: SizingParams = { ...P, mode: 'tiered', tiers: TIERS, maxPositionUsd: 10_000 };
 
 describe('tiered sizing (% of free cash by open positions and win rate)', () => {
-  const size = (open: number, winRate: number | null, freeCash = 1000, p: SizingParams = T) =>
-    sizeNewPosition(p, noSrc, 5000, 100, 4, null, { freeCash, openPositions: open, winRate });
+  /** free cash = equity − value of open positions */
+  const size = (open: number, winRate: number | null, equity = 1000, openValue = 0, p: SizingParams = T) =>
+    sizeNewPosition(p, noSrc, 5000, 100, 4, null, { equity, openValue, openPositions: open, winRate });
   it('fewer than 4 open: 20% for a win rate of 85% or more, 10% below', () => {
     expect(size(0, 90)).toMatchObject({ ok: true, notional: 200 });
     expect(size(3, 85)).toMatchObject({ ok: true, notional: 200 }); // exactly at the threshold counts as meeting it
     expect(size(3, 84.99)).toMatchObject({ ok: true, notional: 100 });
   });
-  it('4 or more open: 15% (both columns by default)', () => {
-    expect(size(4, 97)).toMatchObject({ ok: true, notional: 150 });
-    expect(size(9, 60)).toMatchObject({ ok: true, notional: 150 });
+  it('4 or more open: 25% of what is left for a win rate of 85% or more, still 10% below', () => {
+    const hi = size(4, 97, 1000, 590);
+    expect(hi.ok && hi.notional).toBeCloseTo(102.5, 6);
+    const lo = size(9, 60, 1000, 590);
+    expect(lo.ok && lo.notional).toBeCloseTo(41, 6);
   });
-  it('the percentage is of FREE cash, not equity', () => {
-    expect(size(0, 90, 400)).toMatchObject({ ok: true, notional: 80 });
+  it('free cash is the account value minus the value of the open positions, not the whole balance', () => {
+    expect(size(1, 90, 1000, 200)).toMatchObject({ ok: true, notional: 160 });
+    const r = size(2, 90, 1050, 450);
+    expect(r).toMatchObject({ ok: true, notional: 120 });
+    expect(r.steps).toEqual(expect.arrayContaining([
+      { step: 'equity', value: 1050 }, { step: 'open_position_value', value: 450 }, { step: 'free_cash = equity − open_position_value', value: 600 },
+    ]));
+  });
+  it('the first four at 20% each, then 25% of what remains', () => {
+    let openValue = 0; const got: number[] = [];
+    for (let i = 0; i < 6; i++) { const r = size(i, 90, 1000, openValue); if (!r.ok) throw new Error(r.reason); got.push(r.notional); openValue += r.notional; }
+    expect(got.map(x => Math.round(x * 100) / 100)).toEqual([200, 160, 128, 102.4, 102.4, 76.8]);
   });
   it('an unknown win rate counts as below the threshold', () => {
     const r = size(1, null);
     expect(r).toMatchObject({ ok: true, notional: 100 });
     expect(r.steps.find(x => x.step === 'trader_win_rate')?.note).toBe('unknown: counts as below 85%');
   });
-  it('every number is configurable, including a separate busy / low-win-rate cell', () => {
+  it('every number is configurable', () => {
     const p = { ...T, tiers: { openPositions: 2, winRatePct: 70, highPct: 30, lowPct: 5, busyPct: 12, busyLowPct: 3 } };
-    expect(size(1, 75, 1000, p)).toMatchObject({ notional: 300 });
-    expect(size(1, 65, 1000, p)).toMatchObject({ notional: 50 });
-    expect(size(2, 75, 1000, p)).toMatchObject({ notional: 120 });
-    expect(size(2, 65, 1000, p)).toMatchObject({ notional: 30 });
+    expect(size(1, 75, 1000, 0, p)).toMatchObject({ notional: 300 });
+    expect(size(1, 65, 1000, 0, p)).toMatchObject({ notional: 50 });
+    expect(size(2, 75, 1000, 0, p)).toMatchObject({ notional: 120 });
+    expect(size(2, 65, 1000, 0, p)).toMatchObject({ notional: 30 });
   });
   it('max position size and the minimum trade size still apply', () => {
-    expect(size(0, 90, 1000, { ...T, maxPositionUsd: 150 })).toMatchObject({ ok: false, reason: 'computed notional $200.00 exceeds max position size $150' });
-    expect(size(0, 90, 1000, { ...T, maxPositionUsd: 150, sizeOverCapPolicy: 'cap' })).toMatchObject({ ok: true, notional: 150 });
+    expect(size(0, 90, 1000, 0, { ...T, maxPositionUsd: 150 })).toMatchObject({ ok: false, reason: 'computed notional $200.00 exceeds max position size $150' });
+    expect(size(0, 90, 1000, 0, { ...T, maxPositionUsd: 150, sizeOverCapPolicy: 'cap' })).toMatchObject({ ok: true, notional: 150 });
     expect(size(0, 90, 50)).toMatchObject({ ok: false }); // 20% of $50 = $10 < $11 minimum
   });
-  it('refuses without free cash or without its inputs', () => {
-    expect(size(0, 90, 0)).toMatchObject({ ok: false, reason: 'no free cash available (all of it is in use as margin)' });
+  it('refuses when nothing is free, or without its inputs', () => {
+    expect(size(0, 90, 1000, 1000)).toMatchObject({ ok: false, reason: 'no free cash left: open positions ($1000.00) already use the whole account value ($1000.00)' });
+    expect(size(0, 90, 1000, 1500)).toMatchObject({ ok: false });
     expect(sizeNewPosition(T, noSrc, 5000, 100, 4, null)).toMatchObject({ ok: false });
-    expect(sizeNewPosition({ ...T, tiers: undefined }, noSrc, 5000, 100, 4, null, { freeCash: 1000, openPositions: 0, winRate: 90 })).toMatchObject({ ok: false });
+    expect(sizeNewPosition({ ...T, tiers: undefined }, noSrc, 5000, 100, 4, null, { equity: 1000, openValue: 0, openPositions: 0, winRate: 90 })).toMatchObject({ ok: false });
   });
   it('explains the choice in the sizing steps', () => {
-    const r = size(5, 90);
+    const r = size(5, 90, 1000, 400);
     expect(r.steps).toEqual(expect.arrayContaining([
-      { step: 'free_cash', value: 1000 },
       { step: 'open_positions', value: 5, note: '4 or more open' },
       { step: 'trader_win_rate', value: 90, note: 'at or above 85%' },
-      { step: 'notional = free_cash × tier%/100', value: 150, note: '15%' },
+      { step: 'notional = free_cash × tier%/100', value: 150, note: '25%' },
     ]));
+  });
+});
+
+describe('fitting a trade within the per-trader limit', () => {
+  it('a trade that fits is left alone', () => {
+    expect(fitWithinTraderLimit(1, 100, 300, 500, 2, 11)).toEqual({ ok: true, changed: false });
+    expect(fitWithinTraderLimit(2, 100, 300, 500, 2, 11)).toEqual({ ok: true, changed: false }); // ends exactly at the limit
+  });
+  it('a trade that would pass the limit is reduced so the total is the limit (rounded down to the lot)', () => {
+    const r = fitWithinTraderLimit(2, 100, 350, 500, 2, 11);
+    expect(r).toMatchObject({ ok: true, changed: true, size: 1.5, notional: 150 });
+    if (r.ok && r.changed) expect(r.deviation).toBe("size reduced from $200.00 to $150.00 so the trader's total stays at the $500 limit");
+    expect(fitWithinTraderLimit(1, 140, 400, 500, 2, 11)).toMatchObject({ ok: true, changed: true, size: 0.71 }); // $99.40
+  });
+  it('rejects when the room left is below the minimum trade', () => {
+    expect(fitWithinTraderLimit(1, 100, 495, 500, 2, 11)).toMatchObject({ ok: false, reason: 'the trader already has $495.00 of their $500 limit; the $5.00 left is below the minimum trade of $11' });
+    expect(fitWithinTraderLimit(1, 100, 520, 500, 2, 11)).toMatchObject({ ok: false });
   });
 });
 

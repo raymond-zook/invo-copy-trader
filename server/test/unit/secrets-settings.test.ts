@@ -40,9 +40,12 @@ describe('settings validation', () => {
     expect(TradingSettings.safeParse({ maxLeverage: 0 }).success).toBe(false);
     expect(TradingSettings.safeParse({ allowedAssets: ['SOL;DROP'] }).success).toBe(false);
   });
-  it('tiered sizing is the default, with 20 / 10 / 15 / 15 % of free cash, 4 open, 85% win rate', () => {
+  it('tiered sizing is the default, with 20 / 10 / 25 / 10 % of free cash, 4 open, 85% win rate', () => {
     const d = defaultSettings();
-    expect(d.trading).toMatchObject({ sizingMode: 'tiered', tierOpenPositions: 4, tierWinRatePct: 85, tierHighPct: 20, tierLowPct: 10, tierBusyPct: 15, tierBusyLowPct: 15 });
+    expect(d.trading).toMatchObject({ sizingMode: 'tiered', tierOpenPositions: 4, tierWinRatePct: 85, tierHighPct: 20, tierLowPct: 10, tierBusyPct: 25, tierBusyLowPct: 10 });
+  });
+  it('a trade past the per-trader limit is shrunk to fit by default', () => {
+    expect(defaultSettings().risk.traderLimitPolicy).toBe('cap');
   });
   it('tiered numbers are validated', () => {
     expect(TradingSettings.safeParse({ tierHighPct: 0 }).success).toBe(false);

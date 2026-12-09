@@ -2,7 +2,7 @@ import type pg from 'pg';
 import { n, withTx } from '../db/pool.js';
 import { type Ctx, exchangeFor } from '../core/context.js';
 import { resolveLeverage } from '../copy/leverage.js';
-import { sizeAdjustment, sizeNewPosition, type SizingParams } from '../copy/sizing.js';
+import { fitWithinTraderLimit, sizeAdjustment, sizeNewPosition, type SizingParams } from '../copy/sizing.js';
 import { evaluateEntryRisk, type RiskCheck } from '../risk/engine.js';
 import { dailyPnl, peakEquity } from '../risk/metrics.js';
 import { Executor, type ExecutionOutcome } from '../execution/executor.js';
@@ -297,9 +297,20 @@ export class SignalProcessor {
       maxPositionUsd: p.maxPositionUsd, sizeOverCapPolicy: st.trading.sizeOverCapPolicy, minTradeUsd: st.execution.minTradeUsd,
     };
     const srcEquity = n(s.raw?.update?.portfolio?.equity) ?? n(s.raw?.update?.portfolio?.balance);
-    const tier = p.sizingMode === 'tiered' ? await this.tierContext(mode, account, mids, trader.id) : undefined;
-    const sizing = sizeNewPosition(sizingParams, { size: s.source_size, sizeBefore: null, equity: srcEquity }, account.equity, mid, asset.szDecimals, s.source_entry_price, tier);
+    const book = computeExposure(await activePositions(this.ctx.db, mode), mids);
+    const tier = p.sizingMode === 'tiered' ? await this.tierContext(account, book.openCount, trader.id) : undefined;
+    let sizing = sizeNewPosition(sizingParams, { size: s.source_size, sizeBefore: null, equity: srcEquity }, account.equity, mid, asset.szDecimals, s.source_entry_price, tier);
     if (!sizing.ok) return this.reject(s, [sizing.reason], { sizing: { steps: sizing.steps } });
+    if (st.risk.traderLimitPolicy === 'cap') {
+      const fit = fitWithinTraderLimit(sizing.size, sizing.refPrice, book.byTrader[trader.id] ?? 0, p.maxExposureUsd ?? st.risk.maxExposurePerTraderUsd, asset.szDecimals, st.execution.minTradeUsd);
+      if (!fit.ok) return this.reject(s, [fit.reason], { sizing: { steps: [...sizing.steps, fit.step] } });
+      if (fit.changed) {
+        sizing = {
+          ...sizing, size: fit.size, notional: fit.notional, steps: [...sizing.steps, fit.step], deviations: [...sizing.deviations, fit.deviation],
+          sizeRatio: s.source_size && s.source_size > 0 ? fit.size / s.source_size : null,
+        };
+      }
+    }
 
     const risk = await this.riskFor(s, st, mode, 'open', sizing.notional, lev.leverage, account, mids, trader.id, p.maxExposureUsd ?? null, {
       allowedAssets: p.allowedAssets, blockedAssets: p.blockedAssets,
@@ -398,16 +409,26 @@ export class SignalProcessor {
     const { asset, mids, account } = await this.entryContext(pos.mode, pos.coin);
     const mid = mids[pos.coin];
     if (!asset || !mid) return this.reject(s, [`${pos.coin} not tradable`]);
-    const adj = sizeAdjustment('increase', { size: pos.size, sizeRatio: pos.size_ratio }, { size: s.source_size, sizeBefore, equity: null }, mid, asset.szDecimals, st.execution.minTradeUsd);
+    let adj = sizeAdjustment('increase', { size: pos.size, sizeRatio: pos.size_ratio }, { size: s.source_size, sizeBefore, equity: null }, mid, asset.szDecimals, st.execution.minTradeUsd);
     if (!adj.ok) return this.reject(s, [adj.reason], { sizing: { steps: adj.steps } });
     if ((pos.size + adj.size) * mid > p.maxPositionUsd) {
       return this.reject(s, [`increase would take position to $${((pos.size + adj.size) * mid).toFixed(2)} above max position $${p.maxPositionUsd}`], { sizing: { steps: adj.steps } });
+    }
+    const deviations: string[] = [];
+    if (st.risk.traderLimitPolicy === 'cap') {
+      const used = computeExposure(await activePositions(this.ctx.db, pos.mode), mids).byTrader[trader.id] ?? 0;
+      const fit = fitWithinTraderLimit(adj.size, mid, used, p.maxExposureUsd ?? st.risk.maxExposurePerTraderUsd, asset.szDecimals, st.execution.minTradeUsd);
+      if (!fit.ok) return this.reject(s, [fit.reason], { sizing: { steps: [...adj.steps, fit.step] } });
+      if (fit.changed) {
+        adj = { ...adj, size: fit.size, notional: fit.notional, steps: [...adj.steps, fit.step] };
+        deviations.push(fit.deviation);
+      }
     }
     const leverage = pos.leverage ?? 1;
     const risk = await this.riskFor(s, st, pos.mode, 'increase', adj.notional, leverage, account, mids, trader.id, p.maxExposureUsd ?? null,
       { allowedAssets: p.allowedAssets, blockedAssets: p.blockedAssets }, tState.state, pos.id);
     if (!risk.passed) return this.reject(s, risk.failed.map(f => f.message), { sizing: { steps: adj.steps }, riskChecks: risk.checks }, !risk.failed.every(f => f.rule === 'trading_state'));
-    await this.decide(s.id, { decision: 'accept', reasons: ['increase'], sizing: { steps: adj.steps, size: adj.size, notional: adj.notional }, riskChecks: risk.checks });
+    await this.decide(s.id, { decision: 'accept', reasons: ['increase'], sizing: { steps: adj.steps, size: adj.size, notional: adj.notional }, riskChecks: risk.checks, deviations });
     const deadline = s.signal_time ? new Date(s.signal_time.getTime() + st.risk.maxSignalAgeSec * 1000) : null;
     const started = Date.now();
     const out = await this.executor.execute({
@@ -548,16 +569,16 @@ export class SignalProcessor {
   }
 
   /**
-   * Facts for tiered sizing: free cash (the exchange's available amount), copies open now (counted as
-   * for max simultaneous positions) and the trader's Invo win rate as shown on the trader page.
-   * A trader with no closed trades on Invo has no win rate (counts as below the threshold).
+   * Facts for tiered sizing: account value and the value of the open positions on the exchange (free
+   * cash = the difference), copies open now (counted as for max simultaneous positions) and the
+   * trader's Invo win rate as shown on the trader page. A trader with no closed trades on Invo has no
+   * win rate (counts as below the threshold).
    */
-  private async tierContext(mode: TradingMode, account: AccountState, mids: Record<string, number>, traderId: string) {
-    const openPositions = computeExposure(await activePositions(this.ctx.db, mode), mids).openCount;
+  private async tierContext(account: AccountState, openPositions: number, traderId: string) {
     const stats = (await this.ctx.db.query(`SELECT stats FROM traders WHERE id=$1`, [traderId])).rows[0]?.stats ?? {};
     const closed = n(stats.closedPositions);
     const rate = n(stats.winRate);
-    return { freeCash: account.available, openPositions, winRate: rate !== null && (closed === null || closed > 0) ? rate : null };
+    return { equity: account.equity, openValue: account.totalNotional, openPositions, winRate: rate !== null && (closed === null || closed > 0) ? rate : null };
   }
 
   private async riskFor(s: SignalRow, st: AllSettings, mode: TradingMode, kind: 'open' | 'increase', notional: number, leverage: number,

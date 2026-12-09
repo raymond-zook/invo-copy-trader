@@ -95,8 +95,9 @@ export function TieredSizing({ trading, reload, toast }: { trading: any; reload:
         {cell('tierBusyLowPct')}
       </div>
       <p className="mt-3 text-xs text-muted">
-        Each new position&rsquo;s size (its value, before leverage) is this percentage of your free cash at that moment: the cash
-        not already used as margin. &ldquo;Open&rdquo; counts the copies you hold when the trade arrives. The win rate is the
+        Each new position&rsquo;s size (its value, before leverage) is this percentage of your free cash at that moment: your
+        account value minus the value of your open positions, so each trade takes a share of what is left. &ldquo;Open&rdquo;
+        counts the copies you hold when the trade arrives. The win rate is the
         trader&rsquo;s Invo win rate shown on their page; traders with no closed trades count as below the threshold. Max
         position size, the risk limits and the minimum trade size still apply. Adds to an open position keep following the
         trader as before.

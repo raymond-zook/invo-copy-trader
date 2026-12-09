@@ -23,7 +23,8 @@ export const TradingSettings = z.object({
   proportionalPct: z.number().positive().max(1000).default(100),
   /**
    * tiered: notional = free cash × a percentage picked by how many copies are already open and the
-   * trader's Invo win rate (unknown win rate counts as below the threshold):
+   * trader's Invo win rate (unknown win rate counts as below the threshold). Free cash = account value
+   * minus the value of the open positions (what is not already deployed):
    *   fewer than tierOpenPositions open → tierHighPct (win rate ≥ tierWinRatePct) or tierLowPct
    *   tierOpenPositions or more open    → tierBusyPct (win rate ≥ tierWinRatePct) or tierBusyLowPct
    */
@@ -31,8 +32,8 @@ export const TradingSettings = z.object({
   tierWinRatePct: z.number().min(0).max(100).default(85),
   tierHighPct: z.number().positive().max(100).default(20),
   tierLowPct: z.number().positive().max(100).default(10),
-  tierBusyPct: z.number().positive().max(100).default(15),
-  tierBusyLowPct: z.number().positive().max(100).default(15),
+  tierBusyPct: z.number().positive().max(100).default(25),
+  tierBusyLowPct: z.number().positive().max(100).default(10),
   maxPositionUsd: z.number().positive().default(250),
   /** computed size above maxPositionUsd: reject the trade, or cap it (logged deviation) */
   sizeOverCapPolicy: z.enum(['reject', 'cap']).default('reject'),
@@ -79,6 +80,12 @@ export const RiskSettings = z.object({
   maxTotalExposureUsd: z.number().positive().default(2000),
   maxExposurePerAssetUsd: z.number().positive().default(500),
   maxExposurePerTraderUsd: z.number().positive().default(500),
+  /**
+   * an entry or increase that would take the trader past their limit (maxExposurePerTraderUsd, or the
+   * trader's own override): cap = shrink it so the trader's total equals the limit (rejected only when
+   * the room left is below the minimum trade); reject = reject it
+   */
+  traderLimitPolicy: z.enum(['cap', 'reject']).default('cap'),
   /** entries/increases older than this are rejected; exits are always honoured */
   maxSignalAgeSec: z.number().int().min(5).max(86400).default(120),
   /** keep this much margin free after an entry */

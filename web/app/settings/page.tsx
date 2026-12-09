@@ -47,6 +47,7 @@ const SPECS: Record<string, { title: string; fields: F[] }> = {
       { k: 'maxTotalExposureUsd', label: 'Max total exposure (USD)', type: 'number', min: 1 },
       { k: 'maxExposurePerAssetUsd', label: 'Max exposure per asset (USD)', type: 'number', min: 1 },
       { k: 'maxExposurePerTraderUsd', label: 'Max exposure per trader (USD)', type: 'number', min: 1 },
+      { k: 'traderLimitPolicy', label: 'When a trade would pass the per-trader limit', type: 'select', options: [['cap', 'Shrink it so the trader totals the limit'], ['reject', 'Reject the trade']], hint: 'Applies to new positions and adds. A trader\'s own limit (trader page) counts. With less than the minimum trade left, the trade is rejected.' },
       { k: 'maxSignalAgeSec', label: 'Reject entries older than (seconds)', type: 'number', min: 5, max: 86400, int: true, hint: 'Exits are always honoured regardless of age.' },
       { k: 'minFreeMarginUsd', label: 'Keep free margin (USD)', type: 'number', min: 0 },
       { k: 'apiFailurePauseThreshold', label: 'Pause after N consecutive API failures', type: 'number', min: 1, max: 100, int: true },

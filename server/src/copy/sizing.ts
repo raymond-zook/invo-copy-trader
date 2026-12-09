@@ -29,8 +29,10 @@ export interface TierParams {
 
 /** Account and trader facts the tiered mode needs. */
 export interface TierContext {
-  /** cash not tied up as margin (the exchange's available / withdrawable amount) */
-  freeCash: number;
+  /** account value (balance + open profit/loss) */
+  equity: number;
+  /** current value of the open positions (notional); free cash = equity − this */
+  openValue: number;
   /** copies currently open (as counted for max simultaneous positions) */
   openPositions: number;
   /** the trader's Invo win rate in %, null when unknown (no closed trades) */
@@ -89,11 +91,13 @@ export function sizeNewPosition(p: SizingParams, src: SourceSizeInfo, equity: nu
     }
     case 'tiered': {
       if (!p.tiers || !tier) return { ok: false, reason: 'tiered sizing needs the free cash, open positions and trader win rate', steps };
-      if (!(tier.freeCash > 0)) return { ok: false, reason: 'no free cash available (all of it is in use as margin)', steps };
+      const freeCash = Math.max(0, tier.equity - tier.openValue);
+      steps.push({ step: 'equity', value: tier.equity }, { step: 'open_position_value', value: tier.openValue });
+      if (!(freeCash > 0)) return { ok: false, reason: `no free cash left: open positions ($${tier.openValue.toFixed(2)}) already use the whole account value ($${tier.equity.toFixed(2)})`, steps };
       const { pct, busy, strong } = pickTier(p.tiers, tier);
-      notional = (tier.freeCash * pct) / 100;
+      notional = (freeCash * pct) / 100;
       steps.push(
-        { step: 'free_cash', value: tier.freeCash },
+        { step: 'free_cash = equity − open_position_value', value: freeCash },
         { step: 'open_positions', value: tier.openPositions, note: busy ? `${p.tiers.openPositions} or more open` : `fewer than ${p.tiers.openPositions} open` },
         { step: 'trader_win_rate', value: tier.winRate, note: tier.winRate === null ? `unknown: counts as below ${p.tiers.winRatePct}%` : strong ? `at or above ${p.tiers.winRatePct}%` : `below ${p.tiers.winRatePct}%` },
         { step: 'notional = free_cash × tier%/100', value: notional, note: `${pct}%` },
@@ -135,6 +139,36 @@ export function sizeNewPosition(p: SizingParams, src: SourceSizeInfo, equity: nu
   const sizeRatio = src.size && src.size > 0 ? size / src.size : null;
   steps.push({ step: 'final_notional', value: finalNotional }, { step: 'size_ratio (ours/source)', value: sizeRatio });
   return { ok: true, size, notional: finalNotional, refPrice, steps, deviations, sizeRatio };
+}
+
+export type LimitFit =
+  | { ok: true; changed: false }
+  | { ok: true; changed: true; size: number; notional: number; step: SizingStep; deviation: string }
+  | { ok: false; reason: string; step: SizingStep };
+
+/**
+ * Shrink an order so the trader's total exposure ends at their limit instead of passing it (pure).
+ * `used` = the trader's current exposure. Rounded down to the lot size; when the room left is below the
+ * minimum trade the order cannot be placed.
+ */
+export function fitWithinTraderLimit(size: number, refPrice: number, used: number, limit: number, szDecimals: number, minTradeUsd: number): LimitFit {
+  const notional = size * refPrice;
+  if (used + notional <= limit + 1e-9) return { ok: true, changed: false };
+  const room = limit - used;
+  const fitted = room > 0 ? roundTo(room / refPrice, szDecimals, 'floor') : 0;
+  const fittedNotional = fitted * refPrice;
+  if (!(fitted > 0) || fittedNotional < minTradeUsd) {
+    return {
+      ok: false,
+      reason: `the trader already has $${used.toFixed(2)} of their $${limit} limit; the $${Math.max(0, room).toFixed(2)} left is below the minimum trade of $${minTradeUsd}`,
+      step: { step: 'trader_limit', value: used, note: `limit $${limit}` },
+    };
+  }
+  return {
+    ok: true, changed: true, size: fitted, notional: fittedNotional,
+    step: { step: 'fit_to_trader_limit', value: fittedNotional, note: `trader at $${used.toFixed(2)} of $${limit}: reduced from $${notional.toFixed(2)}` },
+    deviation: `size reduced from $${notional.toFixed(2)} to $${fittedNotional.toFixed(2)} so the trader's total stays at the $${limit} limit`,
+  };
 }
 
 export interface ExistingCopy { size: number; sizeRatio: number | null }

@@ -35,7 +35,7 @@ There are two layers of configuration:
 | `fixedUsd` / `pctAccount` / `multiplier` / `proportionalPct` | 25 / 5 / 1 / 100 | Parameters for each mode. |
 | `tierOpenPositions` / `tierWinRatePct` | 4 / 85 | Tiered mode: the open-copy count from which the "busy" percentages apply, and the win-rate threshold (%). |
 | `tierHighPct` / `tierLowPct` | 20 / 10 | Tiered mode, fewer than `tierOpenPositions` copies open: % of free cash for a trader whose win rate is at or above `tierWinRatePct` / below it. |
-| `tierBusyPct` / `tierBusyLowPct` | 15 / 15 | Tiered mode, `tierOpenPositions` or more copies open: the same two cases. |
+| `tierBusyPct` / `tierBusyLowPct` | 25 / 10 | Tiered mode, `tierOpenPositions` or more copies open: the same two cases. |
 | `maxPositionUsd` + `sizeOverCapPolicy` | 250, reject | Above the cap: reject, or cap (logged as a deviation). |
 | `maxOpenPositions` | 10 | |
 | `leverageMode` / `fixedLeverage` | copy / 3 | Copy the trader's leverage, or use a fixed one. |
@@ -47,8 +47,10 @@ There are two layers of configuration:
 | `paperInitialBalance` | 1000 | |
 
 Tiered sizing (Settings → Trading, "Tiered sizing" card): for each new copy, notional = free cash ×
-the tier percentage. Free cash is the exchange's available amount (equity minus margin in use), read
-when the trade arrives. "Open copies" are counted as for `maxOpenPositions` (including copies whose
+the tier percentage. Free cash is the account value minus the value (notional) of the open positions
+on the exchange, read when the trade arrives, so each trade takes a share of what is not yet deployed
+(with the defaults: 20%, 16%, 12.8%, 10.2% of the starting value for four strong traders, then 25%
+of what is left). "Open copies" are counted as for `maxOpenPositions` (including copies whose
 order is in flight). The win rate is the trader's Invo win rate shown on their page (refreshed with the
 trader's stats); a trader with no closed trades has no win rate and gets the lower column. Every
 choice is recorded in the trade's sizing steps. `maxPositionUsd`, the minimum trade size and the risk
@@ -93,6 +95,7 @@ old trade that merely becomes visible in the three-asset summary is not reported
 | `maxDailyLossUsd` | 100 | Realized (net of fees) since 00:00 UTC + current unrealized. Hitting it pauses entries. |
 | `maxDrawdownPct` | 25 | From peak equity. Pauses entries. Use "Reset drawdown peak" after a withdrawal. |
 | `maxTotalExposureUsd` / `maxExposurePerAssetUsd` / `maxExposurePerTraderUsd` | 2000 / 500 / 500 | Notional, checked before every entry/increase. |
+| `traderLimitPolicy` | cap | An entry or increase that would take the trader past their limit (`maxExposurePerTraderUsd`, or the trader's own "max total exposure" override): `cap` shrinks it so the trader's total equals the limit (rounded down to the lot, logged as a deviation; rejected when less than the minimum trade is left), `reject` rejects it. |
 | `maxSignalAgeSec` | 120 | Older entries are rejected. **Exits are honoured whatever their age.** |
 | `minFreeMarginUsd` | 0 | |
 | `apiFailurePauseThreshold` | 5 | Consecutive Invo/HL failures before entries pause. |
