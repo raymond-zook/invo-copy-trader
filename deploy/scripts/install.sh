@@ -35,7 +35,7 @@ if [ ! -f .env ]; then
     sed -i "s|^SITE_ADDRESS=.*|SITE_ADDRESS=${DOMAIN}|; s|^PUBLIC_ORIGIN=.*|PUBLIC_ORIGIN=https://${DOMAIN}|" .env
   else
     IP="$(curl -fsS https://api.ipify.org || hostname -I | awk '{print $1}')"
-    sed -i "s|^SITE_ADDRESS=.*|SITE_ADDRESS=https://${IP}|; s|^PUBLIC_ORIGIN=.*|PUBLIC_ORIGIN=https://${IP}|; s|^TLS_DIRECTIVE=.*|TLS_DIRECTIVE=tls internal|" .env
+    sed -i "s|^SITE_ADDRESS=.*|SITE_ADDRESS=https://${IP}|; s|^PUBLIC_ORIGIN=.*|PUBLIC_ORIGIN=https://${IP}|; s|^TLS_DIRECTIVE=.*|TLS_DIRECTIVE=tls internal|; s|^DEFAULT_SNI=.*|DEFAULT_SNI=${IP}|" .env
   fi
   chmod 600 .env
   echo "IMPORTANT: back up the MASTER_KEY line from $APP_DIR/.env somewhere safe. Without it stored credentials cannot be decrypted."

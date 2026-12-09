@@ -2,6 +2,11 @@
 #   trade.example.com     → automatic HTTPS via Let's Encrypt (recommended)
 #   https://203.0.113.10  → HTTPS with Caddy's internal CA (browser warning; set TLS_MODE=internal)
 #   :80                   → plain HTTP (local testing only)
+
+{
+	# Needed for https://<ip>: clients send no SNI for IP addresses. Harmless with a domain.
+	default_sni {$DEFAULT_SNI:localhost}
+}
 {$SITE_ADDRESS::80} {
 	{$TLS_DIRECTIVE:}
 	encode zstd gzip
