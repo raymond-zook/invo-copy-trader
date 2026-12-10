@@ -16,6 +16,30 @@ import { errMsg } from '../lib/util.js';
  * EXCHANGE (Hyperliquid info API, or the paper ledger) — not from our own records —
  * so the dashboard reflects actual exchange state (acceptance criterion 9).
  */
+/** Hyperliquid's base taker fee (the paper exchange charges the same). */
+const TAKER_FEE_RATE = 0.00045;
+
+/**
+ * What an open copy is worth at the current mid price (an estimate: a real close fills at the bid/ask,
+ * with slippage). value = size × price now; margin = the isolated margin put up at entry (entry value ÷
+ * leverage); back = what closing now would return to free cash (margin + unrealised P&L − closing fee);
+ * net = the copy's result if closed now (realised so far + unrealised − fees paid − closing fee).
+ */
+export function estimateValue(p: { size: number; entry_price: number | null; leverage: number | null; realized_pnl: number; fees: number },
+  mid: number | null, upnl: number | null, closeFeeRate: number) {
+  if (mid === null || upnl === null || !p.entry_price || !(p.size > 0)) return null;
+  const value = p.size * mid;
+  const entryValue = p.size * p.entry_price;
+  const margin = entryValue / Math.max(1, p.leverage ?? 1);
+  const closeFee = value * closeFeeRate;
+  return {
+    value, entryValue, margin, closeFee,
+    back: margin + upnl - closeFee,
+    net: p.realized_pnl + upnl - p.fees - closeFee,
+    priceChangePct: ((mid - p.entry_price) / p.entry_price) * 100,
+  };
+}
+
 export class Views {
   private cache = new Map<string, { at: number; v: unknown }>();
   readonly mainnetInfo = new HlInfo(HL_URLS.mainnet);
@@ -99,7 +123,11 @@ export class Views {
 
   /** Copies merged with live exchange positions (and exchange positions not owned by any copy). */
   async positions(status: 'open' | 'closed', mode?: TradingMode, limit = 100) {
-    const m = mode ?? (await new SettingsService(this.db).getAll()).trading.mode;
+    const st = await new SettingsService(this.db).getAll();
+    const m = mode ?? st.trading.mode;
+    // closing fee estimate: Hyperliquid's base taker fee, plus Invo's builder fee when orders carry it
+    const builderOn = !!this.env.HL_BUILDER_ADDRESS && st.execution.invoRecordPositions;
+    const closeFeeRate = TAKER_FEE_RATE + (builderOn ? this.env.HL_BUILDER_FEE_TENTHS_BPS / 100_000 : 0);
     const rows = (await this.db.query(
       `SELECT p.*, t.invo_user_id, t.username, sp.entry_price AS source_entry_price, sp.leverage AS source_leverage, sp.status AS source_status,
               sp.base_id AS source_base_id, sp.base_short_id AS source_base_short_id, sp.last_size AS source_size, sp.closed_at AS source_closed_at,
@@ -118,6 +146,7 @@ export class Views {
         ...r, size: p.size, entry_price: p.entry_price, leverage: p.leverage, realized_pnl: p.realized_pnl, fees: p.fees,
         source_entry_price: n(r.source_entry_price), source_leverage: n(r.source_leverage), source_size: n(r.source_size),
         mark_price: mid, unrealized_pnl: upnl, exchange: ex,
+        estimate: status === 'open' ? estimateValue(p, mid, upnl, closeFeeRate) : null,
       };
     });
     const owned = new Set(rows.map(r => r.coin));

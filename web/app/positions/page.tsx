@@ -2,9 +2,34 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { Shell } from '@/components/shell';
-import { Badge, Button, Card, Empty, ErrorBox, Side, Status, Tabs, pnlTone, useAction, useConfirm, useToast } from '@/components/ui';
+import { Badge, Button, Card, Empty, ErrorBox, Side, Stat, Status, Tabs, pnlTone, useAction, useConfirm, useToast } from '@/components/ui';
 import { useApi } from '@/lib/hooks';
 import { ago, api, duration, fmtNum, fmtUsd } from '@/lib/api';
+
+const toneCls = (v: number | null | undefined) => (pnlTone(v) === 'up' ? 'text-up' : pnlTone(v) === 'down' ? 'text-down' : '');
+const signed = (v: number) => `${v > 0 ? '+' : ''}${fmtUsd(v)}`;
+
+/** Totals of the per-copy estimates (copies without a current price are left out and counted). */
+function ValueSummary({ items }: { items: any[] }) {
+  const est = items.map(p => p.estimate).filter(Boolean);
+  if (!est.length) return null;
+  const sum = (k: string) => est.reduce((a: number, e: any) => a + e[k], 0);
+  const missing = items.length - est.length;
+  return (
+    <div className="mb-3">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <Stat label="Value now (all open copies)" value={fmtUsd(sum('value'))} sub={`entry value ${fmtUsd(sum('entryValue'))}`} />
+        <Stat label="Margin in use" value={fmtUsd(sum('margin'))} sub="put up at entry" />
+        <Stat label="Back if all closed now" value={`≈ ${fmtUsd(sum('back'))}`} sub={`after ~${fmtUsd(sum('closeFee'))} closing fees`} />
+        <Stat label="Net if all closed now" value={`≈ ${signed(sum('net'))}`} tone={pnlTone(sum('net'))} sub="P&L after all fees" />
+      </div>
+      <p className="mt-1 text-xs text-muted">
+        Estimates at the current mid price; a real close fills at the bid or ask, so it can differ slightly.
+        {missing > 0 && ` ${missing} cop${missing === 1 ? 'y has' : 'ies have'} no current price and ${missing === 1 ? 'is' : 'are'} not included.`}
+      </p>
+    </div>
+  );
+}
 
 export default function Positions() {
   const [tab, setTab] = useState<'open' | 'closed'>('open');
@@ -44,6 +69,7 @@ export default function Positions() {
       <Tabs value={tab} onChange={setTab} items={[{ value: 'open', label: 'Open' }, { value: 'closed', label: 'Closed' }]} />
       <ErrorBox error={error ?? data?.exchangeError ?? null} />
       {data && data.items.length === 0 && <Empty>No {tab} copied positions ({data.mode}).</Empty>}
+      {tab === 'open' && data && <ValueSummary items={data.items} />}
       <div className="grid gap-3 lg:grid-cols-2">
         {data?.items.map((p: any) => {
           const net = p.realized_pnl - p.fees;
@@ -61,6 +87,12 @@ export default function Positions() {
                 <div><span className="text-muted">Src entry </span>{fmtNum(p.source_entry_price, 6)}</div>
                 {tab === 'open' && <div><span className="text-muted">Mark </span>{fmtNum(p.mark_price, 6)}</div>}
                 {tab === 'open' && <div><span className="text-muted">uPnL </span><span className={pnlTone(p.unrealized_pnl) === 'up' ? 'text-up' : pnlTone(p.unrealized_pnl) === 'down' ? 'text-down' : ''}>{fmtUsd(p.unrealized_pnl)}</span></div>}
+                {tab === 'open' && p.estimate && <>
+                  <div title="Position size × current price"><span className="text-muted">Value now </span>{fmtUsd(p.estimate.value)} <span className={toneCls(p.estimate.priceChangePct * (p.direction === 'long' ? 1 : -1))}>({p.estimate.priceChangePct > 0 ? '+' : ''}{p.estimate.priceChangePct.toFixed(2)}%)</span></div>
+                  <div title="Margin put up at entry (entry value ÷ leverage)"><span className="text-muted">Margin </span>{fmtUsd(p.estimate.margin)}</div>
+                  <div title={`Margin ${fmtUsd(p.estimate.margin)} + unrealised P&L ${fmtUsd(p.unrealized_pnl)} − closing fee ~${fmtUsd(p.estimate.closeFee)}`}><span className="text-muted">Back if closed ≈ </span>{fmtUsd(p.estimate.back)}</div>
+                  <div className="col-span-2 sm:col-span-3" title="Realised so far + unrealised − fees paid − closing fee"><span className="text-muted">Net if closed now ≈ </span><span className={toneCls(p.estimate.net)}>{signed(p.estimate.net)}</span> <span className="text-muted">(after ~{fmtUsd(p.estimate.closeFee)} closing fee; entry value {fmtUsd(p.estimate.entryValue)})</span></div>
+                </>}
                 <div><span className="text-muted">Realised </span><span className={pnlTone(net) === 'up' ? 'text-up' : pnlTone(net) === 'down' ? 'text-down' : ''}>{fmtUsd(net)}</span></div>
                 <div><span className="text-muted">Open for </span>{duration(p.opened_at, p.closed_at)}</div>
                 <div><span className="text-muted">Synced </span>{ago(p.last_synced_at)}</div>

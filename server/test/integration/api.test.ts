@@ -115,6 +115,8 @@ describe('API behaviour', () => {
     const r = JSON.parse((await app.inject({ method: 'GET', url: '/api/positions', headers: H() })).body);
     expect(r.items).toHaveLength(1);
     expect(r.items[0]).toMatchObject({ coin: 'SOL', direction: 'long', size: 0.35, source_entry_price: 140, source_leverage: 5 });
+    expect(r.items[0]).toHaveProperty('estimate'); // value estimate (null only without a current price)
+    if (r.items[0].mark_price !== null) expect(r.items[0].estimate.value).toBeCloseTo(0.35 * r.items[0].mark_price, 6);
     // exchange snapshot attached from the paper ledger, not from the copy row
     await t.db.query(`UPDATE paper_positions SET szi=0.3 WHERE coin='SOL'`);
     await new Promise(r => setTimeout(r, 3100)); // view cache TTL
