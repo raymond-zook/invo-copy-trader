@@ -15,7 +15,7 @@ import { checkSourceExits } from '../signals/source-exits.js';
 import { checkUnpostedTrades } from '../signals/unposted.js';
 import { watchFollowedPortfolios } from '../signals/portfolio-watch.js';
 import { checkInvoAppVersion } from '../invo/app-version.js';
-import { autoImportInvoFollows } from '../traders/invo-import.js';
+import { autoImportInvoFollows, autoImportInvoPortfolios } from '../traders/invo-import.js';
 import { refreshFollowedStats } from '../traders/stats-refresh.js';
 import { checkLiquidationDistance } from '../positions/liquidation-watch.js';
 import { DiscoveryService } from '../discovery/service.js';
@@ -102,8 +102,9 @@ export async function startWorker(ctx: Ctx, opts: { listen?: boolean; loadCreden
   } });
   // daily (hourly retry after a failed check): does Invo want the bot's app version upgraded?
   runner.start({ name: 'invo_app_version', interval: () => 3600, run: async () => { await checkInvoAppVersion(ctx); } });
-  // when switched on: follow here the traders the Invo account follows (gated by its own interval)
-  runner.start({ name: 'invo_import', interval: () => 60, run: async () => { await autoImportInvoFollows(ctx); } });
+  // when switched on: follow here the traders the Invo account follows, then the portfolios it watches
+  // (each gated by its own interval; traders first, so whole traders are not imported as portfolio-only)
+  runner.start({ name: 'invo_import', interval: () => 60, run: async () => { await autoImportInvoFollows(ctx); await autoImportInvoPortfolios(ctx); } });
   // followed traders' Invo stats (win rate etc.), refreshed daily, a few per run
   runner.start({ name: 'trader_stats', interval: () => 300, run: async () => { await refreshFollowedStats(ctx); } });
   // profile photos of followed traders, every 6 hours (posts keep the posting traders' photos current)

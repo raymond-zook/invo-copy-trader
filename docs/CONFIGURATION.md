@@ -72,6 +72,21 @@ Portfolios (trader page): each of a followed trader's Invo portfolios has a **Fo
   When a copied trade leaves the open list, the `/dex/trade` exit check runs at once and the copy
   is closed at Invo's reported price. A trade that is both posted and in a followed portfolio is
   copied once.
+- **Live portfolios** (marked "Live") mirror the trader's real exchange account. Invo lists none of their
+  trades in `get_investments`, so the worker reads Invo's live position list instead
+  (`GET /dex/portfolio/position/{id}/list?isOpen=true`): each position's coin, side, leverage, entry
+  and size in coins. Opens, increases and reductions are copied as for paper portfolios, and live
+  positions count as verified trades. When a copied position leaves the list, Invo's record of it
+  (`GET /dex/portfolio/position/{id}/{positionId}`) gives the close and its exit price. No close is
+  inferred while Invo reports the list as still syncing. A position Invo no longer has at all is
+  reported once (`live_position_missing`, plus an `api_failure` alert) and its copy is left open for you.
+- **Pacing:** Invo rate-limits each IP per group of endpoints (seen in its RateLimit headers):
+  `get_investments` shares 500 requests per 5 minutes with `get_users_portfolios`, which the
+  unposted-trade check also uses, and `/dex/*` allows 100 per minute, shared with the `/dex/trade` exit
+  check. So each watch round reads at most 60 paper and 80 live portfolios per minute of
+  `portfolioWatchIntervalSec` (5 and 6 at 5 s), the ones read longest ago first. With more followed
+  portfolios than that, each is read every few rounds instead of every round. A 429 answer stops reads
+  of that kind for the rest of the round.
 - Following in the bot also follows the portfolio on Invo (`portfolios/follow`), best effort: a
   failure is shown on the trader page and does not stop the bot from reading the portfolio.
   Unfollowing does the reverse; copies already open keep following their exits. Unfollowing the
@@ -118,7 +133,7 @@ old trade that merely becomes visible in the three-asset summary is not reported
 | `minTradeUsd` | 11 | Hyperliquid's minimum is $10 of notional. |
 | `feedPollIntervalSec` / `syncIntervalSec` / `sourceExitCheckIntervalSec` | 5 / 30 / 60 | |
 | `unpostedTradeCheckIntervalSec` | 60 | One Invo request per followed trader per check, plus one per portfolio whose summary changed |
-| `portfolioWatchIntervalSec` | 15 | How often each followed portfolio's open trades are read (one Invo request per followed portfolio) |
+| `portfolioWatchIntervalSec` | 15 | How often followed portfolios' open trades are read (one Invo request per portfolio, at most 60 paper and 80 live portfolios per minute: see Pacing) |
 | `reconcileTolerancePct` | 2 | |
 | `invoRecordPositions` | true | Live only. **On:** copies are reported to Invo (open, increase, reduce, close) the way Invo's Mimic does, so they show in your Invo portfolio, and every order carries Invo's builder fee (`HL_BUILDER_*`). **Off:** nothing is reported and orders carry **no** builder fee (paper mode charges it the same way). Read for each execution, so a change applies from the next order. Telegram alerts and automatic closes work either way. |
 
@@ -152,6 +167,16 @@ Other discovery behaviour:
   traders, and traders you unfollowed here while their Invo follow stayed. A trader the bot had unfollowed
   on Invo whom you then follow again on Invo is imported again. At most 25 per run; the rest follow on the
   next run. The "Import from Invo" button still lets you pick traders by hand.
+- `autoImportInvoPortfolios` (default **off**): every `invoImportIntervalMinutes` the worker reads the
+  portfolios your Invo account watches ("Watching" in Invo, `portfolios/get_users_followed_portfolios`)
+  and follows each of them here, live portfolios included. Trades already open in a portfolio when it is
+  imported are not copied; its new trades are. An owner not followed here yet is followed too, with only
+  their followed portfolios copied ("Also copy trades this trader posts from portfolios you don't follow"
+  off) and no Invo follow made. No Invo call follows anything: you already watch these portfolios. Never
+  imported: portfolios of blacklisted traders, portfolios and traders you unfollowed here while the Invo
+  follow stayed, and portfolio types other than paper and live (listed in the result). A portfolio the bot
+  had unfollowed on Invo that you watch again is imported again. At most 25 per run. One alert lists what
+  was imported. The trader import runs first, so traders you follow on Invo are followed whole.
 - `neverUnfollowOnInvo` (default **off**): off, unfollowing a trader here also unfollows them on Invo once
   their copies have closed (and unfollowing a portfolio unfollows it on Invo). On, Invo follows are left in
   place; those are marked "kept" and are never removed later, even if you switch the option off again.

@@ -79,6 +79,12 @@ export const DiscoverySettings = z.object({
    * invoImportIntervalMinutes). Never re-follows blacklisted traders or ones you unfollowed here.
    */
   autoImportInvoFollows: z.boolean().default(false),
+  /**
+   * follow here, automatically, every portfolio the connected Invo account watches, live portfolios
+   * included (checked every invoImportIntervalMinutes). Owners not followed here are followed for those
+   * portfolios only. Never re-follows blacklisted traders, or portfolios or traders you unfollowed here.
+   */
+  autoImportInvoPortfolios: z.boolean().default(false),
   invoImportIntervalMinutes: z.number().int().min(5).max(1440).default(10),
   /** unfollowing a trader or portfolio here leaves the Invo follow in place (off: it is unfollowed on Invo too) */
   neverUnfollowOnInvo: z.boolean().default(false),

@@ -31,7 +31,16 @@ export class FakeInvo {
   investments = new Map<string, any[]>();
   /** portfolio follows made on "Invo" */
   followedPortfolios = new Set<string>();
-  calls: { path: string; body: any }[] = [];
+  /**
+   * Portfolios the signed-in account watches, most recently followed first, as
+   * portfolios/get_users_followed_portfolios lists them ({ portfolio, createdAt }).
+   */
+  watched: { portfolio: any; createdAt: string }[] = [];
+  /** live portfolio id → its positions, open and closed (what the /dex/portfolio/position list shows) */
+  live = new Map<string, any[]>();
+  /** the live list's sync state (real values: pending, syncing, ready, failed) */
+  liveSync = 'ready';
+  calls: { path: string; body: any; query?: string }[] = [];
   refreshCalls = 0;
   failPaths = new Map<string, number>(); // path → HTTP status to return
   /** what /app_requires_upgrade answers */
@@ -44,7 +53,7 @@ export class FakeInvo {
     const u = new URL(String(url));
     const path = u.pathname;
     const body = init?.body ? JSON.parse(init.body) : undefined;
-    this.calls.push({ path, body });
+    this.calls.push({ path, body, ...(u.search ? { query: u.search } : {}) });
     this.lastHeaders = { ...(init?.headers ?? {}) };
     const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json' } });
     if (path === '/v1_0/auth/refresh_token') {
@@ -56,6 +65,26 @@ export class FakeInvo {
     if (!auth.startsWith('Bearer ')) return json({ error: 'unauthorized' }, 401);
     const fail = this.failPaths.get(path);
     if (fail) return json({ error: 'boom' }, fail);
+    // live portfolios (GET, served from the API root): reply shapes observed from the real API 2026-12-10
+    const liveList = /^\/dex\/portfolio\/position\/([^/]+)\/list$/.exec(path);
+    if (liveList) {
+      const limit = Number(u.searchParams.get('limit') ?? 20);
+      if (limit > 100) return json({ success: false, error: { message: 'Query validation failed' } }, 400);
+      const isOpen = u.searchParams.get('isOpen') === 'true';
+      const all = (this.live.get(liveList[1]) ?? []).filter(x => x.isOpen === isOpen);
+      // the real open list came back whole whatever the limit; closed ones page with a cursor
+      const start = Number(u.searchParams.get('cursor') ?? 0);
+      const positions = isOpen ? all : all.slice(start, start + limit);
+      const nextCursor = !isOpen && start + limit < all.length ? String(start + limit) : null;
+      return json({ success: true, data: { portfolioId: liveList[1], pnlUnit: 'cash', isOpen, positions: positions.map(({ __owner, ...x }: any) => x), nextCursor, sync: this.liveSync } });
+    }
+    const livePos = /^\/dex\/portfolio\/position\/([^/]+)\/([^/]+)$/.exec(path);
+    if (livePos) {
+      const position = (this.live.get(livePos[1]) ?? []).find(x => x.id === livePos[2]);
+      if (!position) return json({ success: false, error: { message: 'Position not found' } }, 404);
+      const { __owner, ...rest } = position;
+      return json({ success: true, data: { portfolioId: livePos[1], pnlUnit: 'cash', ownerUserId: __owner, position: rest } });
+    }
     switch (path) {
       case '/v1_0/app_requires_upgrade': return json({ ...this.upgrade });
       case '/v1_0/posts/get_feed': {
@@ -92,6 +121,12 @@ export class FakeInvo {
         // this endpoint DOES scope to the user, but omits percentChange / liquidated / followerCount
         const strip = ({ percentChange, liquidated, followerCount, currentWinStreak, ...rest }: any) => rest;
         return json({ portfolios: this.portfolios.filter(p => p.ownerId === body.userId).map(strip) });
+      }
+      case '/v1_0/portfolios/get_users_followed_portfolios': {
+        if (body.userId !== this.me.id) return json({ savedPortfolios: [] });
+        const { sinceTimestamp, size } = body.params;
+        const list = this.watched.filter(x => !sinceTimestamp || Date.parse(x.createdAt) < sinceTimestamp * 1000);
+        return json({ savedPortfolios: list.slice(0, size) });
       }
       case '/v1_0/users/follow': case '/v1_0/users/unfollow': return json({ success: true });
       case '/v1_0/portfolios/follow': this.followedPortfolios.add(body.objectId); return json({ success: true });
@@ -195,6 +230,52 @@ export class FakeInvo {
     const inv = this.findInvestment(baseId);
     if (!inv) throw new Error(`no trade ${baseId}`);
     Object.assign(inv, { entrySize: size, updatedAt: at.toISOString() });
+  }
+
+  /**
+   * The signed-in account starts watching a portfolio (newest first). `followsOwner`: the account also
+   * follows its owner (Invo sends the owner with isFollowing).
+   */
+  watch(p: { id: string; title: string; owner: string; type?: string; followsOwner?: boolean }, at = new Date()) {
+    const portfolio = {
+      id: p.id, title: p.title, type: p.type ?? 'paper', ownerId: p.owner, active: true,
+      owner: { id: p.owner, username: p.owner, isFollowing: p.followsOwner ?? false },
+    };
+    this.watched = [{ portfolio, createdAt: at.toISOString() }, ...this.watched]
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+    return portfolio;
+  }
+
+  private livePosition(id: string) {
+    for (const list of this.live.values()) { const x = list.find(p => p.id === id); if (x) return x; }
+    throw new Error(`no live position ${id}`);
+  }
+
+  /** A position opens in a live portfolio (the trader's real exchange account). */
+  liveOpen(u: { portfolio: string; owner?: string; id: string; coin?: string; side?: 'long' | 'short'; lev?: number; entry?: number; size?: number; at?: Date }) {
+    const pos = {
+      id: u.id, shortId: `s-${u.id}`, assetSymbol: u.coin ?? 'SOL', side: u.side ?? 'long', leverage: u.lev ?? 5, marginMode: 'cross',
+      entryPx: String(u.entry ?? 140), markPx: String(u.entry ?? 140), exitPx: null,
+      pnl: { net: { pct: '0', cash: '0' } }, holdTimeSeconds: null,
+      size: { pct: '1', cash: String((u.size ?? 1) * (u.entry ?? 140)), coin: String(u.size ?? 1) },
+      openedAt: (u.at ?? new Date()).toISOString(), closedAt: null, isOpen: true, closeReason: null, takeProfitPx: null, stopLossPx: null,
+      __owner: u.owner ?? 'trader1',
+    };
+    this.live.set(u.portfolio, [...(this.live.get(u.portfolio) ?? []), pos]);
+    return pos;
+  }
+
+  /** The trader adds to or trims an open live position (same position, new size). */
+  liveResize(id: string, size: number) { this.livePosition(id).size.coin = String(size); }
+
+  /** The trader closes a live position: it leaves the open list and its record carries the exit. */
+  liveClose(id: string, exit = 141, at = new Date()) {
+    Object.assign(this.livePosition(id), { isOpen: false, exitPx: String(exit), closedAt: at.toISOString(), closeReason: 'manual', size: { pct: '0', cash: '0', coin: '0' } });
+  }
+
+  /** Invo loses a position altogether (neither listed nor found). */
+  liveForget(id: string) {
+    for (const [pf, list] of this.live) this.live.set(pf, list.filter(p => p.id !== id));
   }
 
   /** Close a trade that was never posted: it leaves its portfolio's open list and /dex/trade reports the close. */

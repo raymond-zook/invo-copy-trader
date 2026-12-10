@@ -45,6 +45,12 @@ export interface InvoClientOptions {
   initialAccessToken?: string | null;
 }
 
+/** An Invo id placed in a URL path: ids are UUID-like, anything else is refused rather than encoded into a different path. */
+function pathId(id: string): string {
+  if (!/^[A-Za-z0-9_-]{1,80}$/.test(id)) throw new Error(`invalid Invo id: ${JSON.stringify(String(id).slice(0, 40))}`);
+  return id;
+}
+
 export function decodeJwtPayload(jwt: string): Record<string, any> | null {
   try {
     const part = jwt.replace(/^Bearer\s+/, '').split('.')[1];
@@ -232,6 +238,68 @@ export class InvoClient {
       throw new InvoApiError(`Invo get_investments: unexpected reply${r?.error ? ` (${JSON.stringify(r.error).slice(0, 120)})` : ''}`, 200, path);
     }
     return Array.isArray(r.investmentsTicker) ? r.investmentsTicker : [];
+  }
+
+  /**
+   * One page of the portfolios `userId` follows ("Watching" in Invo's app), most recently followed
+   * first: { savedPortfolios: [{ portfolio, createdAt }] }, `createdAt` being when it was followed. The
+   * next page is asked for with sinceTimestamp = the last item's createdAt in whole seconds, as Invo's
+   * app pages it. Request shape from app.invoapp.com/main.dart.js; reply verified live 2026-12-10
+   * (read-only call).
+   */
+  async getFollowedPortfolios(userId: string, sinceTimestamp = 0, size = 20): Promise<{ portfolio: any; createdAt: string | null }[]> {
+    const path = '/v1_0/portfolios/get_users_followed_portfolios';
+    const r: any = await this.post(path, { context: { filter: 'following' }, userId, params: { sinceTimestamp, size } });
+    if (!r || typeof r !== 'object' || !Array.isArray(r.savedPortfolios)) {
+      throw new InvoApiError(`Invo get_users_followed_portfolios: unexpected reply${r?.error ? ` (${JSON.stringify(r.error).slice(0, 120)})` : ''}`, 200, path);
+    }
+    return r.savedPortfolios
+      .filter((x: any) => x && typeof x === 'object' && x.portfolio && typeof x.portfolio === 'object')
+      .map((x: any) => ({ portfolio: x.portfolio, createdAt: typeof x.createdAt === 'string' ? x.createdAt : null }));
+  }
+
+  /**
+   * One page of a LIVE portfolio's positions. Live portfolios mirror the trader's real exchange account;
+   * their trades are not in get_investments. GET /dex/portfolio/position/{portfolioId}/list?isOpen=&limit=
+   * (at most 100)&cursor=, served from the API root (no /v1_0), as Invo's web app asks for it. Reply
+   * { success, data: { portfolioId, pnlUnit, isOpen, positions, nextCursor, sync } }, sync being one of
+   * pending, syncing, ready, failed (verified live 2026-12-10, read-only; the open list came back whole
+   * whatever the limit).
+   */
+  async getLivePositions(portfolioId: string, opts: { isOpen: boolean; cursor?: string | null; limit?: number }): Promise<{ positions: any[]; nextCursor: string | null; sync: string | null }> {
+    const q = new URLSearchParams({ isOpen: opts.isOpen ? 'true' : 'false', limit: String(Math.min(100, Math.max(1, Math.trunc(opts.limit ?? 100)))) });
+    if (opts.cursor) q.set('cursor', opts.cursor);
+    const path = `/dex/portfolio/position/${pathId(portfolioId)}/list?${q}`;
+    const r: any = await this.get(path);
+    const d = r?.data;
+    if (!r || r.success !== true || !d || typeof d !== 'object' || !Array.isArray(d.positions)) {
+      throw new InvoApiError(`Invo live positions: unexpected reply${r?.error ? ` (${JSON.stringify(r.error).slice(0, 120)})` : ''}`, 200, path);
+    }
+    return {
+      positions: d.positions.filter((p: any) => p && typeof p === 'object'),
+      nextCursor: typeof d.nextCursor === 'string' && d.nextCursor ? d.nextCursor : null,
+      sync: typeof d.sync === 'string' ? d.sync : null,
+    };
+  }
+
+  /**
+   * One live position, open or closed (closed ones carry exitPx, closedAt and closeReason):
+   * GET /dex/portfolio/position/{portfolioId}/{positionId} → { success, data: { portfolioId, pnlUnit,
+   * ownerUserId, position } } (from Invo's web app, verified live 2026-12-10, read-only). null when
+   * Invo answers 404.
+   */
+  async getLivePosition(portfolioId: string, positionId: string): Promise<{ ownerUserId: string | null; position: any } | null> {
+    const path = `/dex/portfolio/position/${pathId(portfolioId)}/${pathId(positionId)}`;
+    let r: any;
+    try { r = await this.get(path); } catch (e) {
+      if (e instanceof InvoApiError && e.status === 404) return null;
+      throw e;
+    }
+    const d = r?.data;
+    if (!r || r.success !== true || !d || typeof d !== 'object' || !d.position || typeof d.position !== 'object') {
+      throw new InvoApiError(`Invo live position: unexpected reply${r?.error ? ` (${JSON.stringify(r.error).slice(0, 120)})` : ''}`, 200, path);
+    }
+    return { ownerUserId: typeof d.ownerUserId === 'string' ? d.ownerUserId : null, position: d.position };
   }
 
   // ── Social ──

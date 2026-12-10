@@ -143,6 +143,14 @@ Other verification performed:
     shape from Invo's web app, verified live with a read-only call) and `/v1_0/portfolios/follow`,
     `/v1_0/portfolios/unfollow` (`{objectId}`, the same shape as following a user; taken from Invo's
     web app, not called during development).
+  - Added for importing watched portfolios and reading live portfolios (request shapes from Invo's web
+    app; each verified live with read-only calls on 2026-12-10):
+    `/v1_0/portfolios/get_users_followed_portfolios` (`{context:{filter:'following'}, userId,
+    params:{sinceTimestamp, size}}`, paged by the last item's `createdAt` in seconds), and, served from the
+    API root without `/v1_0`, `GET /dex/portfolio/position/{portfolioId}/list?isOpen=&limit=(≤100)&cursor=`
+    and `GET /dex/portfolio/position/{portfolioId}/{positionId}` (replies wrapped as `{success, data}`).
+    Invo's RateLimit headers showed 100 requests per minute for `/dex/*` and 500 per 5 minutes shared by
+    `get_investments` and `get_users_portfolios`; portfolio reads are paced under these.
   - Headers `x-app-version: 0.0.75` and `x-platform: web`.
   - Invo may change any of these without notice.
 - **Hyperliquid:** `POST /info` (meta, allMids, clearinghouseState, orderStatus, userFillsByTime,

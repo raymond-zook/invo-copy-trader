@@ -4,8 +4,9 @@ import { ago, api, fmtPct } from '@/lib/api';
 import { Button, Card, ErrorBox } from '@/components/ui';
 
 interface Pf {
-  id: string; title: string; openTrades: string[]; openCount: number; closedPositions: number | null; winRate: number | null;
+  id: string; title: string; type: string | null; openTrades: string[]; openCount: number; closedPositions: number | null; winRate: number | null;
   following: boolean; followedAt: string | null; invoFollowStatus: string | null; invoFollowError: string | null; lastWatchedAt: string | null;
+  source: string | null;
 }
 
 /**
@@ -54,16 +55,21 @@ export function PortfolioChoice({ trader, onSaved, toast }: { trader: any; onSav
             {data.portfolios.map(p => (
               <li key={p.id} className="flex items-start justify-between gap-3 py-2">
                 <div className="min-w-0">
-                  <div className="font-medium">{p.title || 'Untitled portfolio'}</div>
+                  <div className="font-medium">{p.title || 'Untitled portfolio'}{p.type === 'live' && <span className="ml-2 rounded border border-line px-1 text-xs font-normal text-muted">Live</span>}</div>
                   <div className="text-xs text-muted">
-                    {p.openCount ? `Open now: ${p.openTrades.join(', ')}${p.openCount > p.openTrades.length ? ` +${p.openCount - p.openTrades.length} more` : ''}` : 'Nothing open'}
-                    {p.closedPositions != null ? ` · ${p.closedPositions} closed` : ''}
-                    {p.winRate != null ? ` · win rate ${fmtPct(Number(p.winRate))}` : ''}
+                    {/* Invo's portfolio list leaves a live portfolio's closed count and win rate at zero */}
+                    {p.type === 'live'
+                      ? 'The trader\'s real exchange account, read from Invo\'s live positions'
+                      : <>
+                          {p.openCount ? `Open now: ${p.openTrades.join(', ')}${p.openCount > p.openTrades.length ? ` +${p.openCount - p.openTrades.length} more` : ''}` : 'Nothing open'}
+                          {p.closedPositions != null ? ` · ${p.closedPositions} closed` : ''}
+                          {p.winRate != null ? ` · win rate ${fmtPct(Number(p.winRate))}` : ''}
+                        </>}
                   </div>
                   {p.following && (
                     <div className="text-xs text-muted">
                       Followed {ago(p.followedAt)}{p.lastWatchedAt ? ` · last read ${ago(p.lastWatchedAt)}` : ' · first read pending'}
-                      {p.invoFollowStatus === 'failed' ? ` · following on Invo failed: ${p.invoFollowError ?? 'unknown error'}` : p.invoFollowStatus === 'ok' ? ' · also followed on Invo' : ''}
+                      {p.source === 'invo' ? ' · imported: you watch it on Invo' : p.invoFollowStatus === 'failed' ? ` · following on Invo failed: ${p.invoFollowError ?? 'unknown error'}` : p.invoFollowStatus === 'ok' ? ' · also followed on Invo' : ''}
                     </div>
                   )}
                 </div>

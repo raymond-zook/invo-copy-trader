@@ -93,7 +93,8 @@ const SPECS: Record<string, { title: string; fields: F[] }> = {
     title: 'Traders & discovery',
     fields: [
       { k: 'autoImportInvoFollows', label: 'Auto-import traders you follow on Invo', type: 'bool', hint: 'Off by default. On: everyone your Invo account follows is followed here automatically, and their new trades are copied. Blacklisted traders and traders you unfollowed here are never re-followed.' },
-      { k: 'invoImportIntervalMinutes', label: 'Check your Invo follows every (minutes)', type: 'number', min: 5, max: 1440, int: true },
+      { k: 'autoImportInvoPortfolios', label: 'Auto-import portfolios you watch on Invo', type: 'bool', hint: 'Off by default. On: every portfolio your Invo account watches is followed here, live portfolios included, and its new trades are copied (trades already open in it are not). Its owner is followed too if needed, with only their followed portfolios copied. Blacklisted traders, and portfolios or traders you unfollowed here, are skipped.' },
+      { k: 'invoImportIntervalMinutes', label: 'Check your Invo follows and watched portfolios every (minutes)', type: 'number', min: 5, max: 1440, int: true },
       { k: 'neverUnfollowOnInvo', label: 'Never unfollow on Invo', type: 'bool', hint: 'Off (default): unfollowing a trader or portfolio here also unfollows it on Invo (once its copies have closed). On: your Invo follows are left in place.' },
       { k: 'autoDiscover', label: 'Run discovery automatically', type: 'bool' },
       { k: 'intervalMinutes', label: 'Discovery every (minutes)', type: 'number', min: 15, max: 10080, int: true },
