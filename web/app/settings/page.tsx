@@ -1,9 +1,9 @@
 'use client';
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { Shell } from '@/components/shell';
 import { Badge, Button, Card, ErrorBox, Field, Modal, Status, Tabs, inputCls, useAction, useConfirm, useToast } from '@/components/ui';
-import { useApi } from '@/lib/hooks';
+import { useApi, useDraft } from '@/lib/hooks';
 import { ago, api, fmtTime } from '@/lib/api';
 import { TieredSizing } from '@/components/tiered-sizing';
 import { fmtClock, formatterFor, setDisplayPrefs, zoneSuffix } from '@/lib/display';
@@ -126,9 +126,8 @@ function validate(f: F, v: any): string | null {
 
 function SectionForm({ section, values, onSaved, toast }: { section: string; values: any; onSaved: () => void; toast: (m: string, k?: 'ok' | 'err') => void }) {
   const spec = SPECS[section];
-  const [v, setV] = useState<any>(values);
+  const [v, setV, saved] = useDraft<any>(values);
   const [busy, setBusy] = useState(false);
-  useEffect(() => setV(values), [values]);
   const errors = Object.fromEntries(spec.fields.map(f => [f.k, validate(f, v[f.k])]));
   const dirty = JSON.stringify(v) !== JSON.stringify(values);
   const save = async () => {
@@ -138,8 +137,9 @@ function SectionForm({ section, values, onSaved, toast }: { section: string; val
       const x = v[f.k];
       patch[f.k] = f.type === 'number' ? (x === '' || x === null ? null : Number(x)) : x;
     }
+    const sent = v;
     setBusy(true);
-    try { await api(`/settings/${section}`, { method: 'PUT', body: patch }); toast('Saved'); onSaved(); } catch (e) { toast((e as Error).message, 'err'); } finally { setBusy(false); }
+    try { await api(`/settings/${section}`, { method: 'PUT', body: patch }); saved(sent); toast('Saved'); onSaved(); } catch (e) { toast((e as Error).message, 'err'); } finally { setBusy(false); }
   };
   return (
     <Card title={spec.title} action={<Button variant="primary" disabled={!dirty} busy={busy} onClick={save}>Save</Button>}>
@@ -235,12 +235,11 @@ function Connections({ toast }: { toast: (m: string, k?: 'ok' | 'err') => void }
 }
 
 function Notifications({ values, reload, toast }: { values: any; reload: () => void; toast: (m: string, k?: 'ok' | 'err') => void }) {
-  const [v, setV] = useState(values);
-  useEffect(() => setV(values), [values]);
+  const [v, setV, saved] = useDraft<any>(values);
   const { busy, run } = useAction(toast);
   const EV: Record<string, string> = { trader_followed: 'New followed trader', source_signal: 'Every source signal (noisy)', trade_copied: 'Successful copy', trade_rejected: 'Rejected trade', execution_failed: 'Failed execution', position_closed: 'Position closed (with its return)', liquidation_warning: 'Copy near its liquidation price', daily_summary: 'Daily summary', loss_threshold: 'Loss / drawdown limit hit', api_failure: 'API failures', auth_expired: 'Authentication expired', worker_crash: 'Worker crash / restart', emergency_stop: 'Emergency stop', reconcile_mismatch: 'Position mismatch', unposted_trade: 'Trade opened without a post in a portfolio you don\'t follow (not copied)' };
   return (
-    <Card title="Telegram notifications" action={<div className="flex gap-2"><Button busy={busy === 't'} onClick={() => run('t', () => api('/notifications/test', { method: 'POST' }), 'Test message sent')}>Send test</Button><Button variant="primary" busy={busy === 's'} onClick={() => run('s', () => api('/settings/notifications', { method: 'PUT', body: v }), 'Saved').then(reload)}>Save</Button></div>}>
+    <Card title="Telegram notifications" action={<div className="flex gap-2"><Button busy={busy === 't'} onClick={() => run('t', () => api('/notifications/test', { method: 'POST' }), 'Test message sent')}>Send test</Button><Button variant="primary" busy={busy === 's'} onClick={() => run('s', async () => { const sent = v; await api('/settings/notifications', { method: 'PUT', body: sent }); saved(sent); }, 'Saved').then(reload)}>Save</Button></div>}>
       <label className="mb-3 flex items-center gap-2 text-sm"><input type="checkbox" checked={v.telegramEnabled} onChange={e => setV({ ...v, telegramEnabled: e.target.checked })} />Enable Telegram (configure bot token + chat ID under Connections)</label>
       <div className="grid gap-2 sm:grid-cols-2">
         {Object.entries(EV).map(([k, l]) => <label key={k} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={v.events?.[k] !== false} onChange={e => setV({ ...v, events: { ...v.events, [k]: e.target.checked } })} />{l}</label>)}
@@ -256,12 +255,11 @@ function Notifications({ values, reload, toast }: { values: any; reload: () => v
 }
 
 function Display({ values, reload, toast }: { values: any; reload: () => void; toast: (m: string, k?: 'ok' | 'err') => void }) {
-  const [v, setV] = useState(values);
-  useEffect(() => setV(values), [values]);
+  const [v, setV, saved] = useDraft<any>(values);
   const { busy, run } = useAction(toast);
   const preview = `${formatterFor('preview', { dateStyle: 'medium', timeStyle: 'short' }, v).format(Date.now())}${zoneLabel(v) ? ` ${zoneLabel(v)}` : ''}`;
   return (
-    <Card title="Display" action={<Button variant="primary" busy={busy === 's'} onClick={() => run('s', async () => { await api('/settings/display', { method: 'PUT', body: v }); setDisplayPrefs(v); }, 'Saved').then(reload)}>Save</Button>}>
+    <Card title="Display" action={<Button variant="primary" busy={busy === 's'} onClick={() => run('s', async () => { const sent = v; await api('/settings/display', { method: 'PUT', body: sent }); saved(sent); setDisplayPrefs(sent); }, 'Saved').then(reload)}>Save</Button>}>
       <p className="mb-3 text-sm text-muted">How this dashboard shows times, on every device you sign in from. Display only: the bot itself keeps working in UTC (the daily loss limit, the daily summary hour, Telegram messages).</p>
       <div className="grid max-w-2xl gap-3 sm:grid-cols-2">
         <Field label="Time zone">

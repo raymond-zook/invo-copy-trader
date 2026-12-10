@@ -1,7 +1,8 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { api } from '@/lib/api';
 import { Badge, Button, Card, inputCls } from '@/components/ui';
+import { useDraft } from '@/lib/hooks';
 
 const KEYS = ['tierOpenPositions', 'tierWinRatePct', 'tierHighPct', 'tierLowPct', 'tierBusyPct', 'tierBusyLowPct'] as const;
 type Key = typeof KEYS[number];
@@ -36,21 +37,24 @@ function check(k: Key, v: string): string | null {
 export function TieredSizing({ trading, reload, toast }: { trading: any; reload: () => void; toast: (m: string, k?: 'ok' | 'err') => void }) {
   const load = () => Object.fromEntries(KEYS.map(k => [k, String(trading[k] ?? '')])) as Record<Key, string>;
   const loadBases = () => Object.fromEntries(BASE_KEYS.map(k => [k, String(trading[k] ?? '')])) as Record<BaseKey, string>;
-  const [v, setV] = useState<Record<Key, string>>(load);
-  const [b, setB] = useState<Record<BaseKey, string>>(loadBases);
+  const fromServer = useMemo(load, [trading]); // eslint-disable-line react-hooks/exhaustive-deps
+  const basesFromServer = useMemo(loadBases, [trading]); // eslint-disable-line react-hooks/exhaustive-deps
+  // edits survive the page's reloads until saved (lib/draft.ts)
+  const [v, setV, savedV] = useDraft<Record<Key, string>>(fromServer);
+  const [b, setB, savedB] = useDraft<Record<BaseKey, string>>(basesFromServer);
   const [busy, setBusy] = useState<string | null>(null);
-  useEffect(() => { setV(load()); setB(loadBases()); }, [trading]); // eslint-disable-line react-hooks/exhaustive-deps
   const errors = Object.fromEntries(KEYS.map(k => [k, check(k, v[k])])) as Record<Key, string | null>;
   const dirty = KEYS.some(k => v[k] !== String(trading[k] ?? '')) || BASE_KEYS.some(k => b[k] !== String(trading[k] ?? ''));
   const active = trading.sizingMode === 'tiered';
 
-  const put = async (key: string, body: any, done: string) => {
+  const put = async (key: string, body: any, done: string, onSaved?: () => void) => {
     setBusy(key);
-    try { await api('/settings/trading', { method: 'PUT', body }); toast(done); reload(); } catch (e) { toast((e as Error).message, 'err'); } finally { setBusy(null); }
+    try { await api('/settings/trading', { method: 'PUT', body }); onSaved?.(); toast(done); reload(); } catch (e) { toast((e as Error).message, 'err'); } finally { setBusy(null); }
   };
   const save = () => {
     if (KEYS.some(k => errors[k])) { toast('Fix the highlighted numbers', 'err'); return; }
-    return put('save', { ...Object.fromEntries(KEYS.map(k => [k, Number(v[k])])), ...b }, 'Tiered sizing saved');
+    const sentV = v, sentB = b;
+    return put('save', { ...Object.fromEntries(KEYS.map(k => [k, Number(v[k])])), ...b }, 'Tiered sizing saved', () => { savedV(sentV); savedB(sentB); });
   };
   const baseSelect = (k: BaseKey) => (
     <select aria-label={k} className={`${inputCls} mt-1`} value={b[k]} onChange={e => setB({ ...b, [k]: e.target.value })}>

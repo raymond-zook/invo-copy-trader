@@ -1,23 +1,24 @@
 'use client';
 import Link from 'next/link';
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, useMemo, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { Shell } from '@/components/shell';
 import { Badge, Button, Card, Empty, ErrorBox, Field, KV, Side, Stat, Status, inputCls, pnlTone, useAction, useToast } from '@/components/ui';
 import { UnfollowDialog } from '@/components/trader-actions';
-import { useApi } from '@/lib/hooks';
+import { useApi, useDraft } from '@/lib/hooks';
 import { PortfolioChoice } from '@/components/portfolio-choice';
 import { Avatar } from '@/components/avatar';
 import { TraderVsCopies } from '@/components/trader-vs-copies';
 import { ago, api, duration, fmtNum, fmtPct, fmtTime, fmtUsd } from '@/lib/api';
 
 function Overrides({ trader, onSaved, toast }: { trader: any; onSaved: () => void; toast: (m: string, k?: 'ok' | 'err') => void }) {
-  const [o, setO] = useState<Record<string, any>>(trader.settings_override ?? {});
-  useEffect(() => setO(trader.settings_override ?? {}), [trader.settings_override]);
+  const fromServer = useMemo(() => trader.settings_override ?? {}, [trader.settings_override]);
+  const [o, setO, saved] = useDraft<Record<string, any>>(fromServer); // edits survive reloads until saved
   const set = (k: string, v: string, kind: 'num' | 'str' | 'list' = 'num') =>
     setO(x => { const y = { ...x }; if (v === '') delete y[k]; else y[k] = kind === 'num' ? Number(v) : kind === 'list' ? v.split(',').map(s => s.trim().toUpperCase()).filter(Boolean) : v; return y; });
   const save = async () => {
-    try { await api(`/traders/${trader.id}/settings`, { method: 'PATCH', body: { override: o } }); toast('Per-trader settings saved'); onSaved(); }
+    const sent = o;
+    try { await api(`/traders/${trader.id}/settings`, { method: 'PATCH', body: { override: sent } }); saved(sent); toast('Per-trader settings saved'); onSaved(); }
     catch (e) { toast((e as Error).message, 'err'); }
   };
   const num = (k: string, label: string, hint?: string) => (
