@@ -191,7 +191,8 @@ See [SECURITY.md](SECURITY.md). The main ones:
    - run a paper → live cycle on testnet
 4. Run the **live preflight**: every check must be green, including the builder fee approval.
 5. Set conservative limits: small `fixedUsd`, `maxDailyLossUsd`, `maxTotalExposureUsd`,
-   `maxLeverage` ≤ 5.
+   `maxLeverage` ≤ 5, and `coinLeverageCapPct` (e.g. 50) so copies of coins with a low maximum
+   leverage are not liquidated much earlier than their leverage suggests.
 6. Turn on Telegram and test every alert you care about.
 7. Back up `MASTER_KEY` off-server and confirm that backups are being copied off-server.
 8. Practise an **emergency stop** in paper mode.

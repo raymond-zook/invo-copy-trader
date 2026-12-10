@@ -22,7 +22,7 @@ npm run test:integration # API, persistence, live adapter (fake HL), Hyperliquid
 | unit/hl-signer | 6 | msgpack, action hash and EIP-712 signature are **byte-identical to the official SDK**, including `reduce_only: true`, builder and cloid |
 | unit/precision | 5 | Size flooring, 5 significant figures and decimal limits on prices, slippage |
 | unit/sizing | 26 | All sizing modes (tiered included), caps, rejection on missing data, proportional increase/reduce |
-| unit/leverage-risk | 20 | Leverage policies, every risk rule |
+| unit/leverage-risk | 30 | Leverage policies (including the coin leverage share, the liquidation distance and the copy alert note), every risk rule |
 | unit/qualify-parse | 18 | Feed parsing, coin normalization, discovery qualification (fail-closed), scoring |
 | unit/secrets-settings | 11 | Encryption round trip and binding to the credential kind, password hashing, settings validation, log scrubbing |
 | unit/trader-limits | 5 | Per-trader limits: open-copy cap and dollar limit by win rate |
@@ -32,6 +32,7 @@ npm run test:integration # API, persistence, live adapter (fake HL), Hyperliquid
 | simulation/lifecycle | 19 | Open → increase → reduce → close, paper ledger, sizing per trader, trader names in alerts, builder fee only while reporting to Invo, acceptance tests 1–4, 7 and 10 |
 | simulation/liquidation | 5 | Paper liquidation price against Hyperliquid's formula (and a real HL position), liquidation only once the price is reached, loss capped at the margin, shared between copies of one coin, the trader's later close ignored |
 | simulation/liquidation-watch | 3 | Liquidation warnings |
+| simulation/coin-leverage | 6 | Coin leverage share through the signal pipeline: off by default, lowered (same size, liquidation further away, survives a drop that liquidates the 10x copy, said in the copy alert), skipped with a reason, high-max coins untouched |
 | simulation/failures | 29 | Restarts, crashes mid-order, ambiguous responses, partial fills, API outages, token expiry, reconciliation, unfollow policies, emergency stop: acceptance tests 5, 6, 8 and 9 |
 | simulation/tiered-sizing | 9 | Tiered sizing through the signal pipeline |
 | simulation/trader-limits | 6 | Per-trader open-copy limit and dollar limit by win rate |
@@ -48,7 +49,7 @@ npm run test:integration # API, persistence, live adapter (fake HL), Hyperliquid
 | integration/notifications | 4 | Telegram outbox: suppression, per-event toggles, retry then give up, token never stored in errors |
 | integration/hl-testnet | 6 | **Real Hyperliquid testnet** info API: meta, mids and tick validity, account state, cloid lookup, maxBuilderFee. The order round trip is **skipped** unless `HL_TESTNET_AGENT_KEY` and `HL_TESTNET_WALLET` are set. |
 
-Last full run (2026-12-10): 291 tests in 28 files: 290 passed, 0 failed, 1 skipped (the testnet order round trip, which needs testnet credentials).
+Last full run (2026-12-10): 307 tests in 29 files: 306 passed, 0 failed, 1 skipped (the testnet order round trip, which needs testnet credentials).
 
 ## The 10 acceptance tests
 

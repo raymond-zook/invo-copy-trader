@@ -129,7 +129,9 @@ the coin's maximum leverage (rate `1 / (2 × maxLeverage)`):
     long:  (entry − entry/leverage) / (1 − rate)      short: (entry + entry/leverage) / (1 + rate)
 
 So a 40x BTC short (max 40x) is liquidated after a ~1.2% rise, and a 10x ETH long (max 25x) after a
-~8.2% fall. A position past that price is closed at the mid with simulated slippage. It pays the
+~8.2% fall. `coinLeverageCapPct` (Settings → Trading) keeps copies below a share of the coin's maximum
+so this distance stays close to what the leverage suggests; `liquidationRoomPct` in
+`src/copy/leverage.ts` computes it with the same formula. A position past that price is closed at the mid with simulated slippage. It pays the
 taker fee but no builder fee, and its loss is capped at the position's margin. The copies holding
 it are closed (`close_reason = 'liquidated'`) in the same transaction, sharing the loss by size. A
 `liquidation` row in `position_updates` puts the loss in daily P&L and the risk limits. A

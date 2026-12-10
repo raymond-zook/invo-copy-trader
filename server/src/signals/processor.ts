@@ -1,7 +1,7 @@
 import type pg from 'pg';
 import { n, withTx } from '../db/pool.js';
 import { type Ctx, exchangeFor } from '../core/context.js';
-import { resolveLeverage } from '../copy/leverage.js';
+import { loweredNote, resolveLeverage } from '../copy/leverage.js';
 import { fitWithinTraderLimit, sizeAdjustment, sizeNewPosition, type SizingParams } from '../copy/sizing.js';
 import { evaluateEntryRisk, type RiskCheck } from '../risk/engine.js';
 import { dailyPnl, peakEquity } from '../risk/metrics.js';
@@ -289,8 +289,10 @@ export class SignalProcessor {
     const p = { ...st.trading, ...ts.override };
     const exPos = account.positions.find(x => x.coin === s.coin) ?? null;
     const lev = resolveLeverage(
-      { leverageMode: st.trading.leverageMode, fixedLeverage: st.trading.fixedLeverage, maxLeverage: p.maxLeverage, leverageOverCapPolicy: st.trading.leverageOverCapPolicy, leverageMismatchPolicy: st.trading.leverageMismatchPolicy, marginMode: st.trading.marginMode },
-      s.source_leverage, asset, exPos ? { leverage: exPos.leverage, leverageType: exPos.leverageType } : null);
+      { leverageMode: st.trading.leverageMode, fixedLeverage: st.trading.fixedLeverage, maxLeverage: p.maxLeverage, leverageOverCapPolicy: st.trading.leverageOverCapPolicy, leverageMismatchPolicy: st.trading.leverageMismatchPolicy, marginMode: st.trading.marginMode,
+        coinLeverageCapPct: st.trading.coinLeverageCapPct, coinLeverageCapPolicy: st.trading.coinLeverageCapPolicy },
+      s.source_leverage, asset, exPos ? { leverage: exPos.leverage, leverageType: exPos.leverageType } : null,
+      s.direction === 'long' || s.direction === 'short' ? s.direction : undefined);
     if (!lev.ok) return this.reject(s, [lev.reason]);
 
     const sizingParams: SizingParams = {
@@ -361,11 +363,11 @@ export class SignalProcessor {
       mode, positionId, signalId: s.id, purpose: 'open', coin: s.coin!, isBuy: s.direction === 'long', size: sizing.size,
       reduceOnly: false, leverage: lev.leverage, sourcePrice: s.source_entry_price, retryDeadline: deadline,
     });
-    return this.afterEntry(s, positionId, mode, 'open', out, sizing.size, { qtyBefore, assetIndex: asset.index, leverage: lev.leverage, isolated: lev.isolated, started });
+    return this.afterEntry(s, positionId, mode, 'open', out, sizing.size, { qtyBefore, assetIndex: asset.index, leverage: lev.leverage, isolated: lev.isolated, started, note: loweredNote(lev.lowered) });
   }
 
   private async afterEntry(s: SignalRow, positionId: string, mode: TradingMode, action: 'open' | 'increase', out: ExecutionOutcome, intended: number,
-    meta: { qtyBefore: string; assetIndex: number; leverage: number; isolated: boolean; started: number }) {
+    meta: { qtyBefore: string; assetIndex: number; leverage: number; isolated: boolean; started: number; note?: string }) {
     if (out.status === 'unknown') {
       await this.ctx.db.query(`UPDATE positions SET status='needs_review' WHERE id=$1 AND status='opening'`, [positionId]);
       await this.recordExecution(s, positionId, mode, action, 'unknown', intended, out, out.errors.join('; '));
@@ -399,7 +401,7 @@ export class SignalProcessor {
       }
     }
     await this.ctx.events.notify('trade_copied',
-      `✅ Copied ${await this.nameOf(s.invo_user_id)}: ${action} ${(s.direction ?? '').toUpperCase()} ${s.coin} ${out.filled} @ ${out.avgPx?.toPrecision(6)} (${mode})${partial ? ' — PARTIAL fill' : ''}`);
+      `✅ Copied ${await this.nameOf(s.invo_user_id)}: ${action} ${(s.direction ?? '').toUpperCase()} ${s.coin} ${out.filled} @ ${out.avgPx?.toPrecision(6)} (${mode})${meta.note ?? ''}${partial ? ' — PARTIAL fill' : ''}`);
     return this.finish(s.id, partial ? 'partially_executed' : 'executed', partial ? `partial fill ${out.filled}/${intended}` : null);
   }
 

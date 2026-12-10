@@ -43,6 +43,7 @@ There are two layers of configuration:
 | `leverageMode` / `fixedLeverage` | copy / 3 | Copy the trader's leverage, or use a fixed one. |
 | `maxLeverage` + `leverageOverCapPolicy` | 10, reject | Above the cap: reject, or use the max (logged). Leverage is also clamped to the asset's maximum. |
 | `leverageMismatchPolicy` | use_existing | Hyperliquid has one leverage per asset. If a position already exists: use its leverage (logged), or reject. |
+| `coinLeverageCapPct` + `coinLeverageCapPolicy` | off, lower | Copies use at most this % of the coin's maximum leverage on Hyperliquid (rounded down, at least 1x). A copy at a coin's maximum is liquidated after about half the move its leverage suggests: maintenance margin is half the initial margin at the maximum, so a 3x short on UMA (3x max) is liquidated after a ~14% rise. At 50%, UMA is copied at 1x (liquidation ~71% away) and a 10x-max coin at 5x; BTC (40x max) is not limited below 20x. Policy `lower` keeps the position size and uses more margin; `skip` doesn't copy the trade. The copy decision and the "Copied" alert record the change and both liquidation distances. Applies to new positions; an open position on the coin keeps its leverage. |
 | `marginMode` | isolated | |
 | `allowedAssets` / `blockedAssets` | [] / [] | |
 | `copyIncreases` / `copyReductions` | true / true | When off, increases are skipped. With reductions off, a partial reduction is rejected (logged), but a **full close is always mirrored**. |

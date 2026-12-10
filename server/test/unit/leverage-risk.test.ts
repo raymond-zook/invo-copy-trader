@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { resolveLeverage, type LeverageParams } from '../../src/copy/leverage.js';
+import { coinLeverageCap, liquidationRoomPct, loweredNote, resolveLeverage, type LeverageParams } from '../../src/copy/leverage.js';
+import { paperLiquidationPx } from '../../src/exchange/paper.js';
 import { evaluateEntryRisk, type RiskContext, type RiskLimits } from '../../src/risk/engine.js';
 
 const L: LeverageParams = { leverageMode: 'copy', fixedLeverage: 3, maxLeverage: 10, leverageOverCapPolicy: 'reject', leverageMismatchPolicy: 'use_existing', marginMode: 'isolated' };
@@ -28,6 +29,94 @@ describe('leverage resolution', () => {
     expect(r.ok && r.leverage).toBe(3);
     expect(r.ok && r.needsUpdate).toBe(false);
     expect(resolveLeverage({ ...L, leverageMismatchPolicy: 'reject' }, 5, A, { leverage: 3, leverageType: 'isolated' }).ok).toBe(false);
+  });
+});
+
+describe("coin leverage share (at most a % of the coin's maximum leverage)", () => {
+  const UMA = { maxLeverage: 3, name: 'UMA' };
+  const DOGE = { maxLeverage: 10, name: 'DOGE' };
+  const on = { ...L, coinLeverageCapPct: 50, coinLeverageCapPolicy: 'lower' as const };
+
+  it('is off unless set: a 3x copy of a 3x-max coin stays 3x', () => {
+    const r = resolveLeverage(L, 3, UMA, null, 'short');
+    expect(r.ok && r.leverage).toBe(3);
+    expect(r.ok && r.deviations).toEqual([]);
+    expect(resolveLeverage({ ...L, coinLeverageCapPct: null }, 3, UMA, null).ok && true).toBe(true);
+  });
+
+  it('lowers the leverage to the share, saying how much further liquidation is', () => {
+    const r = resolveLeverage(on, 3, UMA, null, 'short');
+    expect(r.ok && r.leverage).toBe(1);
+    expect(r.ok && r.deviations).toEqual(["leverage lowered from 3x to 1x (copies use at most 50% of UMA's 3x maximum on Hyperliquid): liquidation 71% away instead of 14%"]);
+    const d = resolveLeverage(on, 10, DOGE, null, 'long');
+    expect(d.ok && d.leverage).toBe(5);
+    expect(d.ok && d.deviations[0]).toMatch(/from 10x to 5x .*liquidation 16% away instead of 5%$/);
+  });
+
+  it('leaves trades within the share alone', () => {
+    const r = resolveLeverage(on, 4, DOGE, null, 'long');
+    expect(r.ok && r.leverage).toBe(4);
+    expect(r.ok && r.deviations).toEqual([]);
+    expect(resolveLeverage(on, 10, { maxLeverage: 40, name: 'BTC' }, null, 'long').ok).toBe(true);
+    const btc = resolveLeverage(on, 10, { maxLeverage: 40, name: 'BTC' }, null, 'long');
+    expect(btc.ok && btc.leverage).toBe(10);
+  });
+
+  it('rounds down and never goes below 1x', () => {
+    expect(coinLeverageCap(3, 50)).toBe(1);
+    expect(coinLeverageCap(3, 67)).toBe(2);
+    expect(coinLeverageCap(5, 50)).toBe(2);
+    expect(coinLeverageCap(20, 35)).toBe(7);
+    expect(coinLeverageCap(1, 50)).toBe(1);
+    expect(coinLeverageCap(40, 100)).toBe(40);
+  });
+
+  it('skip policy: the trade is not copied, and the reason says why', () => {
+    const r = resolveLeverage({ ...on, coinLeverageCapPolicy: 'skip' }, 3, UMA, null, 'short');
+    expect(r).toEqual({ ok: false, reason: "leverage 3x is more than 50% of UMA's 3x maximum on Hyperliquid (liquidation would be 14% away)" });
+    expect(resolveLeverage({ ...on, coinLeverageCapPolicy: 'skip' }, 1, UMA, null, 'short').ok).toBe(true);
+  });
+
+  it('applies after your max leverage, and in fixed mode too', () => {
+    const r = resolveLeverage({ ...on, leverageOverCapPolicy: 'cap', maxLeverage: 8 }, 20, DOGE, null, 'long');
+    expect(r.ok && r.leverage).toBe(5);
+    expect(r.ok && r.deviations.length).toBe(2);
+    const f = resolveLeverage({ ...on, leverageMode: 'fixed', fixedLeverage: 3 }, 3, UMA, null, 'long');
+    expect(f.ok && f.leverage).toBe(1);
+  });
+
+  it('an open position on the coin keeps its leverage (Hyperliquid has one per coin)', () => {
+    const r = resolveLeverage(on, 3, UMA, { leverage: 3, leverageType: 'isolated' }, 'short');
+    expect(r.ok && r.leverage).toBe(3);
+    expect(r.ok && r.deviations.map(d => d.slice(0, 22))).toEqual(['leverage lowered from ', 'using existing positio']);
+  });
+
+  it('without a known side the message just leaves out the liquidation distance', () => {
+    const r = resolveLeverage(on, 3, UMA, null);
+    expect(r.ok && r.deviations).toEqual(["leverage lowered from 3x to 1x (copies use at most 50% of UMA's 3x maximum on Hyperliquid)"]);
+  });
+
+  it('reports the lowering for the copy alert, only when the copy really uses the lower leverage', () => {
+    const r = resolveLeverage(on, 3, UMA, null, 'short');
+    expect(r.ok && r.lowered).toEqual({ from: 3, to: 1, roomFromPct: expect.closeTo(14.2857, 3), roomToPct: expect.closeTo(71.4286, 3) });
+    expect(loweredNote(r.ok ? r.lowered : undefined)).toBe(', at 1x instead of 3x (liquidation 71% away instead of 14%)');
+    expect(loweredNote({ from: 3, to: 1 })).toBe(', at 1x instead of 3x');
+    expect(loweredNote(undefined)).toBe('');
+    const same = resolveLeverage(on, 3, UMA, { leverage: 1, leverageType: 'isolated' }, 'short');
+    expect(same.ok && same.lowered?.to).toBe(1);
+    const other = resolveLeverage(on, 3, UMA, { leverage: 3, leverageType: 'isolated' }, 'short');
+    expect(other.ok && other.lowered).toBeUndefined();
+    const untouched = resolveLeverage(on, 4, DOGE, null, 'long');
+    expect(untouched.ok && untouched.lowered).toBeUndefined();
+  });
+
+  it("the liquidation distance matches the paper exchange's liquidation price", () => {
+    for (const [lev, max] of [[3, 3], [1, 3], [10, 10], [5, 10], [10, 40], [25, 25]]) {
+      expect(liquidationRoomPct('long', lev, max)).toBeCloseTo((1 - paperLiquidationPx(1, 100, lev, max) / 100) * 100, 9);
+      expect(liquidationRoomPct('short', lev, max)).toBeCloseTo((paperLiquidationPx(-1, 100, lev, max) / 100 - 1) * 100, 9);
+    }
+    expect(liquidationRoomPct('short', 3, 3)).toBeCloseTo(14.2857, 3);
+    expect(liquidationRoomPct('long', 1, 3)).toBe(100);
   });
 });
 

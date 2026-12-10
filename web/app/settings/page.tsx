@@ -43,6 +43,8 @@ const SPECS: Record<string, { title: string; fields: F[] }> = {
       { k: 'fixedLeverage', label: 'Fixed leverage', type: 'number', min: 1, max: 100, int: true },
       { k: 'leverageOverCapPolicy', label: 'Source leverage above max', type: 'select', options: [['reject', 'Reject the trade'], ['cap', 'Use max leverage (logged)']] },
       { k: 'leverageMismatchPolicy', label: 'Existing position uses other leverage', type: 'select', options: [['use_existing', 'Use existing (logged)'], ['reject', 'Reject']] },
+      { k: 'coinLeverageCapPct', label: "Max share of a coin's max leverage (%)", type: 'number', min: 1, max: 100, nullable: true, hint: "Empty = off. At 50%, UMA (3x max on Hyperliquid) is copied at 1x and a 10x-max coin at 5x. A copy at a coin's max leverage is liquidated after about half the move its leverage suggests." },
+      { k: 'coinLeverageCapPolicy', label: 'Trade above that share', type: 'select', options: [['lower', 'Copy at the lower leverage (same size, more margin)'], ['skip', 'Skip the trade']] },
       { k: 'marginMode', label: 'Margin mode', type: 'select', options: [['isolated', 'Isolated'], ['cross', 'Cross']] },
       { k: 'allowedAssets', label: 'Allowed assets (empty = all)', type: 'list' },
       { k: 'blockedAssets', label: 'Blocked assets', type: 'list' },

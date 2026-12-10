@@ -50,6 +50,15 @@ export const TradingSettings = z.object({
   leverageOverCapPolicy: z.enum(['reject', 'cap']).default('reject'),
   /** an open copied position on the same coin already uses a different leverage */
   leverageMismatchPolicy: z.enum(['reject', 'use_existing']).default('use_existing'),
+  /**
+   * Copies use at most this % of the coin's maximum leverage on Hyperliquid (rounded down, at least 1x).
+   * Hyperliquid's maintenance margin is half the initial margin at the coin's maximum, so a copy at a
+   * coin's maximum is liquidated after about half the move its leverage suggests (UMA allows 3x: a 3x
+   * short is liquidated after a ~14% rise, where the trader's own 3x position may survive). null = off.
+   */
+  coinLeverageCapPct: z.number().min(1).max(100).nullable().default(null),
+  /** a trade above that share: copy it at the lower leverage (same position size, more margin), or skip it */
+  coinLeverageCapPolicy: z.enum(['lower', 'skip']).default('lower'),
   marginMode: z.enum(['isolated', 'cross']).default('isolated'),
   allowedAssets: assetList.default([]),
   blockedAssets: assetList.default([]),
