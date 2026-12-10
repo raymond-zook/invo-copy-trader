@@ -2,6 +2,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Card, ErrorBox, cx } from '@/components/ui';
 import { useApi } from '@/lib/hooks';
+import { fmtClock, fmtDay, fmtShortDateTime, useDisplayPrefs, zoneSuffix } from '@/lib/display';
+import { timeTicks } from '@/lib/tz';
 
 type Range = '1d' | '7d' | '30d' | 'all';
 type Point = { t: number; v: number };
@@ -27,27 +29,7 @@ function usd(v: number, decimals: number) {
   return `${v < 0 ? '−' : ''}$${Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}`;
 }
 
-const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
-const TIME_STEPS = [5 * MIN, 15 * MIN, 30 * MIN, HOUR, 2 * HOUR, 3 * HOUR, 6 * HOUR, 12 * HOUR, DAY, 2 * DAY, 7 * DAY, 14 * DAY, 30 * DAY, 91 * DAY];
-const fmtClock = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
-const fmtDay = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
-const fmtFull = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-
-function timeTicks(t0: number, t1: number, maxTicks: number): { t: number; label: string }[] {
-  const span = t1 - t0;
-  const step = TIME_STEPS.find(s => span / s <= maxTicks) ?? TIME_STEPS[TIME_STEPS.length - 1];
-  const midnight = new Date(t0); midnight.setHours(0, 0, 0, 0);
-  let t = midnight.getTime();
-  if (step < DAY) { while (t < t0) t += step; } else { while (t < t0) { const d = new Date(t); d.setDate(d.getDate() + 1); t = d.getTime(); } }
-  const out: { t: number; label: string }[] = [];
-  for (let guard = 0; t <= t1 && guard < 50; guard++) {
-    const d = new Date(t);
-    const atMidnight = d.getHours() === 0 && d.getMinutes() === 0;
-    out.push({ t, label: step < DAY && !atMidnight ? fmtClock.format(d) : fmtDay.format(d) });
-    if (step < DAY) t += step; else { d.setDate(d.getDate() + Math.round(step / DAY)); t = d.getTime(); }
-  }
-  return out;
-}
+const MIN = 60_000;
 
 /** Account value over time: one line, hover or arrow keys for a readout, values also as a table. */
 export function EquityChart() {
@@ -55,6 +37,7 @@ export function EquityChart() {
   const { data, error } = useApi<EquityData>(`/equity?range=${range}`, { refreshMs: 60_000, events: [] });
   const wrap = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
+  const prefs = useDisplayPrefs();
   const [hover, setHover] = useState<number | null>(null);
 
   useEffect(() => {
@@ -96,9 +79,9 @@ export function EquityChart() {
     const line = segs.map(s => s.map((p, i) => `${i ? 'L' : 'M'}${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`).join('')).join('');
     const area = segs.filter(s => s.length > 1).map(s =>
       `M${x(s[0].t).toFixed(1)},${PLOT_H}` + s.map(p => `L${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`).join('') + `L${x(s[s.length - 1].t).toFixed(1)},${PLOT_H}Z`).join('');
-    const xt = timeTicks(t0, t1, Math.max(2, Math.floor(plotW / 90)));
+    const xt = timeTicks(prefs, t0, t1, Math.max(2, Math.floor(plotW / 90))).map(k => ({ t: k.t, label: k.midnight ? fmtDay(k.t) : fmtClock(k.t) }));
     return { x, y, ticks, labels, left, plotW, line, area, xt, decimals: Math.max(2, decimals) };
-  }, [pts, width, data?.bucketSec]);
+  }, [pts, width, data?.bucketSec, prefs]);
 
   const first = pts[0], last = pts[pts.length - 1];
   const change = first && last ? last.v - first.v : null;
@@ -141,7 +124,7 @@ export function EquityChart() {
               <span className={change > 0 ? 'text-up' : change < 0 ? 'text-down' : 'text-muted'}>
                 {change > 0 ? '+' : change < 0 ? '−' : ''}${Math.abs(change).toFixed(2)}{changePct !== null && ` (${changePct > 0 ? '+' : changePct < 0 ? '−' : ''}${Math.abs(changePct).toFixed(2)}%)`}
               </span>
-              <span className="text-muted"> since {fmtFull.format(new Date(first.t))}</span>
+              <span className="text-muted"> since {fmtShortDateTime(first.t)}{zoneSuffix()}</span>
             </span>
           )}
         </div>
@@ -153,7 +136,7 @@ export function EquityChart() {
         {g && (
           <>
             <svg width={width} height={PLOT_H + AXIS_H} role="img" className="block select-none"
-              aria-label={`Account value from ${fmtFull.format(new Date(first.t))} to ${fmtFull.format(new Date(last.t))}: ${usd(first.v, 2)} to ${usd(last.v, 2)}`}>
+              aria-label={`Account value from ${fmtShortDateTime(first.t)} to ${fmtShortDateTime(last.t)}${zoneSuffix()}: ${usd(first.v, 2)} to ${usd(last.v, 2)}`}>
               {g.ticks.map((v, i) => (
                 <g key={v}>
                   <line x1={g.left} x2={g.left + g.plotW} y1={g.y(v)} y2={g.y(v)} stroke="var(--color-line)" strokeWidth={1} shapeRendering="crispEdges" />
@@ -186,7 +169,7 @@ export function EquityChart() {
                   <span className="inline-block h-0.5 w-3 rounded bg-accent" aria-hidden />
                   <span className="text-sm font-semibold text-text">{usd(h.v, 2)}</span>
                 </div>
-                <div className="mt-0.5 text-muted">{fmtFull.format(new Date(h.t))}</div>
+                <div className="mt-0.5 text-muted">{fmtShortDateTime(h.t)}{zoneSuffix()}</div>
               </div>
             )}
           </>
@@ -200,7 +183,7 @@ export function EquityChart() {
               <thead className="sticky top-0 bg-panel-2 text-muted"><tr><th className="px-3 py-1.5 text-left font-normal">Time</th><th className="px-3 py-1.5 text-right font-normal">Account value</th></tr></thead>
               <tbody>
                 {[...pts].reverse().map(p => (
-                  <tr key={p.t} className="border-t border-line"><td className="px-3 py-1">{fmtFull.format(new Date(p.t))}</td><td className="px-3 py-1 text-right">{usd(p.v, 2)}</td></tr>
+                  <tr key={p.t} className="border-t border-line"><td className="px-3 py-1">{fmtShortDateTime(p.t)}</td><td className="px-3 py-1 text-right">{usd(p.v, 2)}</td></tr>
                 ))}
               </tbody>
             </table>

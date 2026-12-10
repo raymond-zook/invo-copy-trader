@@ -156,6 +156,20 @@ Other discovery behaviour:
   their copies have closed (and unfollowing a portfolio unfollows it on Invo). On, Invo follows are left in
   place; those are marked "kept" and are never removed later, even if you switch the option off again.
 
+## Display
+
+How the dashboard shows times (Settings → Display), saved with the other settings so it applies on every
+device you sign in from (each browser also keeps a copy, so pages open in the right zone at once):
+
+| Setting | Default | Options |
+|---|---|---|
+| `timeZone` | `local` (each browser's own zone) | `America/New_York`: US Eastern time, EST/EDT; the header shows **ET** |
+| `clock` | `auto` (the browser's usual clock) | `12h` (with AM/PM), `24h` |
+
+Display only: the bot itself keeps working in UTC (the daily loss limit, the daily summary hour, Telegram
+messages, logs). Where the dashboard describes those, it adds the time in Eastern time, e.g. "realised since
+7:00 PM ET (00:00 UTC)".
+
 ## Notifications
 
 Telegram, with a toggle for each event. The bot token and chat id show as **valid** in Settings → Connections

@@ -1,4 +1,5 @@
 'use client';
+import { fmtDateTime } from './display';
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly issues?: string[]) { super(message); }
@@ -36,7 +37,8 @@ export const fmtNum = (v: number | string | null | undefined, digits = 4) => {
   return Number.isFinite(n) ? n.toLocaleString(undefined, { maximumFractionDigits: digits }) : '—';
 };
 export const fmtPct = (v: number | null | undefined, digits = 1) => (v === null || v === undefined ? '—' : `${v.toFixed(digits)}%`);
-export const fmtTime = (v: string | null | undefined) => (v ? new Date(v).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'medium' }) : '—');
+/** date and time in the zone and clock chosen under Settings → Display */
+export const fmtTime = (v: string | null | undefined) => (v ? fmtDateTime(new Date(v)) : '—');
 export function ago(v: string | null | undefined): string {
   if (!v) return 'never';
   const s = Math.max(0, (Date.now() - new Date(v).getTime()) / 1000);

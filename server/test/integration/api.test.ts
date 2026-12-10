@@ -78,6 +78,19 @@ describe('dashboard data', () => {
     const list = (await get('/api/traders?filter=followed')).body;
     expect(list[0]).toMatchObject({ copy_closed: 1, copy_wins: 1 });
   });
+
+  it('display settings: Eastern time and the clock are saved like other settings; the bot keeps UTC', async () => {
+    expect((await get('/api/settings')).body.display).toEqual({ timeZone: 'local', clock: 'auto' });
+    const put = (payload: unknown) => app.inject({ method: 'PUT', url: '/api/settings/display', headers: H(), payload: payload as any });
+    expect((await put({ timeZone: 'America/New_York', clock: '12h' })).statusCode).toBe(200);
+    expect((await put({ clock: '24h' })).statusCode).toBe(200); // a partial change keeps the zone
+    const all = (await get('/api/settings')).body;
+    expect(all.display).toEqual({ timeZone: 'America/New_York', clock: '24h' });
+    expect(all.notifications.dailySummaryHourUtc).toBe(20); // logic settings untouched (still UTC)
+    expect((await put({ timeZone: 'Europe/London' })).statusCode).toBe(400);
+    expect((await put({ colour: 'red' })).statusCode).toBe(400);
+    expect((await t.db.query(`SELECT count(*)::int AS c FROM audit_log WHERE action='settings.update' AND target='display'`)).rows[0].c).toBe(2);
+  });
 });
 
 describe('trader photos', () => {

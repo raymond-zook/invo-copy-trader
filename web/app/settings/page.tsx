@@ -6,6 +6,18 @@ import { Badge, Button, Card, ErrorBox, Field, Modal, Status, Tabs, inputCls, us
 import { useApi } from '@/lib/hooks';
 import { ago, api, fmtTime } from '@/lib/api';
 import { TieredSizing } from '@/components/tiered-sizing';
+import { fmtClock, formatterFor, setDisplayPrefs, zoneSuffix } from '@/lib/display';
+import { utcMidnight, zoneLabel } from '@/lib/tz';
+
+/** A hint about the bot's UTC day, with its start in the chosen display zone. */
+const withZoneTime = (hint?: string) => (hint && zoneSuffix() ? hint.replace('00:00 UTC', `00:00 UTC (${fmtClock(utcMidnight())}${zoneSuffix()})`) : hint);
+/** "20:00 UTC is 3:00 PM ET." for an hour setting kept in UTC */
+function utcHourHint(h: unknown) {
+  const n = Number(h);
+  if (!Number.isInteger(n) || n < 0 || n > 23) return undefined;
+  const t = utcMidnight() + n * 3600_000;
+  return `${String(n).padStart(2, '0')}:00 UTC is ${fmtClock(t)}${zoneSuffix() || ' on this device'}.`;
+}
 
 type F =
   | { k: string; label: string; type: 'number'; min?: number; max?: number; int?: boolean; nullable?: boolean; hint?: string; step?: string }
@@ -132,7 +144,7 @@ function SectionForm({ section, values, onSaved, toast }: { section: string; val
     <Card title={spec.title} action={<Button variant="primary" disabled={!dirty} busy={busy} onClick={save}>Save</Button>}>
       <div className="grid gap-4 sm:grid-cols-2">
         {spec.fields.map(f => (
-          <Field key={f.k} label={f.label} hint={f.hint} error={errors[f.k]}>
+          <Field key={f.k} label={f.label} hint={withZoneTime(f.hint)} error={errors[f.k]}>
             {f.type === 'number' && <input className={inputCls} inputMode="decimal" step={f.step} value={v[f.k] ?? ''} placeholder={f.nullable ? 'no limit' : ''} onChange={e => setV({ ...v, [f.k]: e.target.value })} />}
             {f.type === 'bool' && <label className="flex min-h-10 items-center gap-2"><input type="checkbox" checked={!!v[f.k]} onChange={e => setV({ ...v, [f.k]: e.target.checked })} /><span className="text-sm">{v[f.k] ? 'On' : 'Off'}</span></label>}
             {f.type === 'select' && <select className={inputCls} value={v[f.k]} onChange={e => setV({ ...v, [f.k]: e.target.value })}>{f.options.map(([o, l]) => <option key={o} value={o}>{l}</option>)}</select>}
@@ -233,11 +245,39 @@ function Notifications({ values, reload, toast }: { values: any; reload: () => v
         {Object.entries(EV).map(([k, l]) => <label key={k} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={v.events?.[k] !== false} onChange={e => setV({ ...v, events: { ...v.events, [k]: e.target.checked } })} />{l}</label>)}
       </div>
       <div className="mt-3 grid max-w-2xl gap-3 sm:grid-cols-2">
-        <Field label="Daily summary hour (UTC)"><input className={inputCls} inputMode="numeric" value={v.dailySummaryHourUtc} onChange={e => setV({ ...v, dailySummaryHourUtc: Number(e.target.value) })} /></Field>
+        <Field label="Daily summary hour (UTC)" hint={utcHourHint(v.dailySummaryHourUtc)}><input className={inputCls} inputMode="numeric" value={v.dailySummaryHourUtc} onChange={e => setV({ ...v, dailySummaryHourUtc: Number(e.target.value) })} /></Field>
         <Field label="Liquidation warning distance (%)" hint="Alert when a copy's price is within this % of its liquidation price, and again within a third of it.">
           <input className={inputCls} inputMode="decimal" value={v.liquidationWarningPct ?? 3} onChange={e => setV({ ...v, liquidationWarningPct: Number(e.target.value) })} />
         </Field>
       </div>
+    </Card>
+  );
+}
+
+function Display({ values, reload, toast }: { values: any; reload: () => void; toast: (m: string, k?: 'ok' | 'err') => void }) {
+  const [v, setV] = useState(values);
+  useEffect(() => setV(values), [values]);
+  const { busy, run } = useAction(toast);
+  const preview = `${formatterFor('preview', { dateStyle: 'medium', timeStyle: 'short' }, v).format(Date.now())}${zoneLabel(v) ? ` ${zoneLabel(v)}` : ''}`;
+  return (
+    <Card title="Display" action={<Button variant="primary" busy={busy === 's'} onClick={() => run('s', async () => { await api('/settings/display', { method: 'PUT', body: v }); setDisplayPrefs(v); }, 'Saved').then(reload)}>Save</Button>}>
+      <p className="mb-3 text-sm text-muted">How this dashboard shows times, on every device you sign in from. Display only: the bot itself keeps working in UTC (the daily loss limit, the daily summary hour, Telegram messages).</p>
+      <div className="grid max-w-2xl gap-3 sm:grid-cols-2">
+        <Field label="Time zone">
+          <select className={inputCls} value={v.timeZone} onChange={e => setV({ ...v, timeZone: e.target.value })}>
+            <option value="local">This device&apos;s time zone</option>
+            <option value="America/New_York">Eastern time (New York, EST/EDT)</option>
+          </select>
+        </Field>
+        <Field label="Clock">
+          <select className={inputCls} value={v.clock} onChange={e => setV({ ...v, clock: e.target.value })}>
+            <option value="auto">Device default</option>
+            <option value="12h">12-hour with AM/PM</option>
+            <option value="24h">24-hour</option>
+          </select>
+        </Field>
+      </div>
+      <p className="mt-3 text-sm"><span className="text-muted">Now: </span>{preview}</p>
     </Card>
   );
 }
@@ -296,7 +336,7 @@ function SettingsPage() {
       {toastEl}
       <Tabs value={tab} onChange={setTab} items={[
         { value: 'trading', label: 'Trading' }, { value: 'risk', label: 'Risk' }, { value: 'execution', label: 'Execution' }, { value: 'discovery', label: 'Discovery' },
-        { value: 'notifications', label: 'Notifications' }, { value: 'connections', label: 'Connections' }, { value: 'account', label: 'Account' }, { value: 'system', label: 'System' },
+        { value: 'notifications', label: 'Notifications' }, { value: 'connections', label: 'Connections' }, { value: 'account', label: 'Account' }, { value: 'display', label: 'Display' }, { value: 'system', label: 'System' },
       ]} />
       <ErrorBox error={error} />
       {data && tab === 'trading' && <><ModeCard trading={data.trading} reload={reload} toast={toast} /><TieredSizing trading={data.trading} reload={reload} toast={toast} /><SectionForm section="trading" values={data.trading} onSaved={reload} toast={toast} /></>}
@@ -304,6 +344,7 @@ function SettingsPage() {
       {data && tab === 'notifications' && <Notifications values={data.notifications} reload={reload} toast={toast} />}
       {tab === 'connections' && <Connections toast={toast} />}
       {tab === 'account' && <Account toast={toast} />}
+      {data && tab === 'display' && <Display values={data.display} reload={reload} toast={toast} />}
       {tab === 'system' && <SystemLog />}
     </Shell>
   );

@@ -1,10 +1,11 @@
 'use client';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { useApi, useWsState } from '@/lib/hooks';
 import { api } from '@/lib/api';
 import { Badge, cx } from './ui';
+import { setDisplayPrefs, useDisplayPrefs } from '@/lib/display';
 
 const NAV = [
   { href: '/', label: 'Overview', icon: 'M3 12l9-9 9 9M5 10v10h14V10' },
@@ -16,6 +17,14 @@ const NAV = [
 
 function Icon({ d }: { d: string }) {
   return <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={d} /></svg>;
+}
+
+/** Applies the display preference saved in Settings → Display (any device); shows "ET" while on. */
+function DisplayZone() {
+  const { data } = useApi<any>('/settings', { events: ['settings'] });
+  useEffect(() => { if (data?.display) setDisplayPrefs(data.display); }, [data]);
+  const p = useDisplayPrefs();
+  return p.timeZone === 'America/New_York' ? <span title="Times are shown in US Eastern time (New York)"><Badge>ET</Badge></span> : null;
 }
 
 function StateBadge() {
@@ -52,7 +61,7 @@ export function Shell({ children, title, actions }: { children: ReactNode; title
       <div className="min-w-0 flex-1 pb-24 md:pb-8">
         <header className="sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-line bg-bg/90 px-4 py-3 backdrop-blur md:px-6">
           <h1 className="truncate text-lg font-semibold">{title}</h1>
-          <div className="flex items-center gap-2">{actions}<StateBadge /></div>
+          <div className="flex items-center gap-2">{actions}<DisplayZone /><StateBadge /></div>
         </header>
         <main className="mx-auto max-w-6xl space-y-4 p-4 md:p-6">{children}</main>
       </div>

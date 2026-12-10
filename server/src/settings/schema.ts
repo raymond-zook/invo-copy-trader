@@ -178,12 +178,24 @@ export const TraderOverride = z.object({
   copyReductions: z.boolean().optional(),
 }).strict();
 
+/**
+ * How the dashboard shows times. Display only: the bot's own logic (daily loss limit, daily summary hour,
+ * alert texts) keeps working in UTC.
+ */
+export const DisplaySettings = z.object({
+  /** 'local' = each browser's own time zone; 'America/New_York' = US Eastern (EST/EDT) */
+  timeZone: z.enum(['local', 'America/New_York']).default('local'),
+  /** 'auto' = the browser's usual clock; '12h' = with AM/PM; '24h' */
+  clock: z.enum(['auto', '12h', '24h']).default('auto'),
+}).strict();
+
 export const SettingsSchemas = {
   trading: TradingSettings,
   discovery: DiscoverySettings,
   risk: RiskSettings,
   execution: ExecutionSettings,
   notifications: NotificationSettings,
+  display: DisplaySettings,
 } as const;
 
 export type SettingsKey = keyof typeof SettingsSchemas;
@@ -193,6 +205,7 @@ export type AllSettings = {
   risk: z.infer<typeof RiskSettings>;
   execution: z.infer<typeof ExecutionSettings>;
   notifications: z.infer<typeof NotificationSettings>;
+  display: z.infer<typeof DisplaySettings>;
 };
 export type TraderOverrideT = z.infer<typeof TraderOverride>;
 
@@ -203,6 +216,7 @@ export function defaultSettings(): AllSettings {
     risk: RiskSettings.parse({}),
     execution: ExecutionSettings.parse({}),
     notifications: NotificationSettings.parse({}),
+    display: DisplaySettings.parse({}),
   };
 }
 

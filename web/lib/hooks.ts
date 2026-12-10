@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from './api';
+import { useDisplayPrefs } from './display';
 
 type Listener = (msg: any) => void;
 const listeners = new Set<Listener>();
@@ -38,6 +39,7 @@ export function useWsState() {
 
 /** Fetch + auto-refresh on interval and on relevant realtime events. */
 export function useApi<T = any>(path: string | null, opts: { refreshMs?: number; events?: string[] } = {}) {
+  useDisplayPrefs(); // times on the page follow Settings → Display
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);

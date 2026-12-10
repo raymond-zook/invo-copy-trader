@@ -4,6 +4,8 @@ import { Shell } from '@/components/shell';
 import { Badge, Button, Card, Empty, ErrorBox, Side, Stat, Status, pnlTone, useAction, useConfirm, useToast } from '@/components/ui';
 import { useApi } from '@/lib/hooks';
 import { EquityChart } from '@/components/equity-chart';
+import { fmtClock, zoneSuffix } from '@/lib/display';
+import { utcMidnight } from '@/lib/tz';
 import { ago, api, fmtNum, fmtUsd } from '@/lib/api';
 
 function SyncRow({ label, s }: { label: string; s: any }) {
@@ -76,7 +78,7 @@ export default function Overview() {
             <Stat label="Available" value={fmtUsd(acct?.available)} sub={`margin used ${fmtUsd(acct?.marginUsed)}`} />
             <Stat label="Unrealised P&L" value={fmtUsd(acct?.positions?.reduce((s: number, p: any) => s + p.unrealizedPnl, 0))} tone={pnlTone(acct?.positions?.reduce((s: number, p: any) => s + p.unrealizedPnl, 0))} sub={`copies ${fmtUsd(data.unrealizedCopies)}`} />
             <Stat label="Realised P&L (net)" value={fmtUsd(data.performance.realizedLifetime)} tone={pnlTone(data.performance.realizedLifetime)} sub="lifetime, after fees" />
-            <Stat label="Today" value={fmtUsd(data.performance.realizedToday)} tone={pnlTone(data.performance.realizedToday)} sub="realised since 00:00 UTC" />
+            <Stat label="Today" value={fmtUsd(data.performance.realizedToday)} tone={pnlTone(data.performance.realizedToday)} sub={zoneSuffix() ? `realised since ${fmtClock(utcMidnight())}${zoneSuffix()} (00:00 UTC)` : 'realised since 00:00 UTC'} />
             <Stat label="This week" value={fmtUsd(data.performance.realizedWeek)} tone={pnlTone(data.performance.realizedWeek)} />
             <Stat label="Followed traders" value={data.followedTraders} sub={<Link className="text-accent" href="/traders/">manage →</Link>} />
             <Stat label="Open positions" value={data.openPositions} sub={data.performance.winRate !== null ? `win rate ${data.performance.winRate.toFixed(0)}% of ${data.performance.closedPositions}` : 'no closed copies yet'} />
