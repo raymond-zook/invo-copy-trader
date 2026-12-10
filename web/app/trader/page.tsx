@@ -37,7 +37,8 @@ function Overrides({ trader, onSaved, toast }: { trader: any; onSaved: () => voi
         {num('proportionalPct', 'Proportional scale %')}
         {num('maxLeverage', 'Max leverage')}
         {num('maxPositionUsd', 'Max position (USD)')}
-        {num('maxExposureUsd', 'Max total exposure to this trader (USD)')}
+        {num('maxExposureUsd', 'Max total exposure to this trader (USD)', 'Wins over the per-trader limit and the win-rate limit in Settings.')}
+        {num('maxOpenCopies', 'Max open copies of this trader at once', 'Applies even when the Settings default is off.')}
         <Field label="Allowed assets (comma separated)"><input className={inputCls} value={(o.allowedAssets ?? []).join(', ')} onChange={e => set('allowedAssets', e.target.value, 'list')} placeholder="all" /></Field>
         <Field label="Blocked assets"><input className={inputCls} value={(o.blockedAssets ?? []).join(', ')} onChange={e => set('blockedAssets', e.target.value, 'list')} placeholder="none" /></Field>
       </div>

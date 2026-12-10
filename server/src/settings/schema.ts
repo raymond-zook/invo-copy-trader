@@ -90,6 +90,20 @@ export const RiskSettings = z.object({
    * the room left is below the minimum trade); reject = reject it
    */
   traderLimitPolicy: z.enum(['cap', 'reject']).default('cap'),
+  /**
+   * per-trader dollar limit by the trader's Invo win rate instead of maxExposurePerTraderUsd: High at or
+   * above traderLimitWinRatePct, Low below it or when unknown. Off by default. A trader's own limit
+   * (trader page) still takes precedence.
+   */
+  traderLimitByWinRate: z.boolean().default(false),
+  traderLimitWinRatePct: z.number().min(0).max(100).default(85),
+  traderLimitHighUsd: z.number().positive().default(500),
+  traderLimitLowUsd: z.number().positive().default(250),
+  /**
+   * at most this many copies of one trader open at once (new positions beyond it are rejected); null =
+   * no limit (default). A trader's own number (trader page) applies even when this is off.
+   */
+  maxOpenCopiesPerTrader: z.number().int().min(1).max(200).nullable().default(null),
   /** entries/increases older than this are rejected; exits are always honoured */
   maxSignalAgeSec: z.number().int().min(5).max(86400).default(120),
   /** keep this much margin free after an entry */
@@ -146,6 +160,8 @@ export const TraderOverride = z.object({
   maxLeverage: z.number().int().min(1).max(100).optional(),
   maxPositionUsd: z.number().positive().optional(),
   maxExposureUsd: z.number().positive().optional(),
+  /** at most this many of this trader's copies open at once (overrides maxOpenCopiesPerTrader) */
+  maxOpenCopies: z.number().int().min(1).max(200).optional(),
   allowedAssets: assetList.optional(),
   blockedAssets: assetList.optional(),
   copyIncreases: z.boolean().optional(),

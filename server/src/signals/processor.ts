@@ -9,6 +9,7 @@ import { Executor, type ExecutionOutcome } from '../execution/executor.js';
 import { activePositions, closeOrReduce, computeExposure, mapPosition, markClosedExternally, type PositionRow } from '../positions/manager.js';
 import { recordCloseOnInvo, recordOpenOnInvo, recordUpdateOnInvo } from '../positions/invo-record.js';
 import { TraderOverride, type AllSettings } from '../settings/schema.js';
+import { resolveTraderLimits, type TraderLimits } from '../risk/trader-limits.js';
 import type { AccountState, AssetMeta, TradingMode } from '../exchange/types.js';
 import { errMsg, fmtNum, traderLabel } from '../lib/util.js';
 
@@ -302,8 +303,9 @@ export class SignalProcessor {
     const tier = p.sizingMode === 'tiered' ? await this.tierContext(account, book.openCount, trader.id) : undefined;
     let sizing = sizeNewPosition(sizingParams, { size: s.source_size, sizeBefore: null, equity: srcEquity }, account.equity, mid, asset.szDecimals, s.source_entry_price, tier);
     if (!sizing.ok) return this.reject(s, [sizing.reason], { sizing: { steps: sizing.steps } });
+    const limits = await this.traderLimits(st, p, trader.id);
     if (st.risk.traderLimitPolicy === 'cap') {
-      const fit = fitWithinTraderLimit(sizing.size, sizing.refPrice, book.byTrader[trader.id] ?? 0, p.maxExposureUsd ?? st.risk.maxExposurePerTraderUsd, asset.szDecimals, st.execution.minTradeUsd);
+      const fit = fitWithinTraderLimit(sizing.size, sizing.refPrice, book.byTrader[trader.id] ?? 0, limits.usd, asset.szDecimals, st.execution.minTradeUsd);
       if (!fit.ok) return this.reject(s, [fit.reason], { sizing: { steps: [...sizing.steps, fit.step] } });
       if (fit.changed) {
         sizing = {
@@ -313,7 +315,7 @@ export class SignalProcessor {
       }
     }
 
-    const risk = await this.riskFor(s, st, mode, 'open', sizing.notional, lev.leverage, account, mids, trader.id, p.maxExposureUsd ?? null, {
+    const risk = await this.riskFor(s, st, mode, 'open', sizing.notional, lev.leverage, account, mids, trader.id, limits, {
       allowedAssets: p.allowedAssets, blockedAssets: p.blockedAssets,
     }, tState.state);
     const deviations = [...sizing.deviations, ...lev.deviations];
@@ -416,9 +418,10 @@ export class SignalProcessor {
       return this.reject(s, [`increase would take position to $${((pos.size + adj.size) * mid).toFixed(2)} above max position $${p.maxPositionUsd}`], { sizing: { steps: adj.steps } });
     }
     const deviations: string[] = [];
+    const limits = await this.traderLimits(st, p, trader.id);
     if (st.risk.traderLimitPolicy === 'cap') {
       const used = computeExposure(await activePositions(this.ctx.db, pos.mode), mids).byTrader[trader.id] ?? 0;
-      const fit = fitWithinTraderLimit(adj.size, mid, used, p.maxExposureUsd ?? st.risk.maxExposurePerTraderUsd, asset.szDecimals, st.execution.minTradeUsd);
+      const fit = fitWithinTraderLimit(adj.size, mid, used, limits.usd, asset.szDecimals, st.execution.minTradeUsd);
       if (!fit.ok) return this.reject(s, [fit.reason], { sizing: { steps: [...adj.steps, fit.step] } });
       if (fit.changed) {
         adj = { ...adj, size: fit.size, notional: fit.notional, steps: [...adj.steps, fit.step] };
@@ -426,7 +429,7 @@ export class SignalProcessor {
       }
     }
     const leverage = pos.leverage ?? 1;
-    const risk = await this.riskFor(s, st, pos.mode, 'increase', adj.notional, leverage, account, mids, trader.id, p.maxExposureUsd ?? null,
+    const risk = await this.riskFor(s, st, pos.mode, 'increase', adj.notional, leverage, account, mids, trader.id, limits,
       { allowedAssets: p.allowedAssets, blockedAssets: p.blockedAssets }, tState.state, pos.id);
     if (!risk.passed) return this.reject(s, risk.failed.map(f => f.message), { sizing: { steps: adj.steps }, riskChecks: risk.checks }, !risk.failed.every(f => f.rule === 'trading_state'));
     await this.decide(s.id, { decision: 'accept', reasons: ['increase'], sizing: { steps: adj.steps, size: adj.size, notional: adj.notional }, riskChecks: risk.checks, deviations });
@@ -576,14 +579,25 @@ export class SignalProcessor {
    * win rate (counts as below the threshold).
    */
   private async tierContext(account: AccountState, openPositions: number, traderId: string) {
+    return { equity: account.equity, openValue: account.totalNotional, openPositions, winRate: await this.traderWinRate(traderId) };
+  }
+
+  /** The trader's Invo win rate (%) as the trader page shows it; null when unknown (no closed trades). */
+  private async traderWinRate(traderId: string): Promise<number | null> {
     const stats = (await this.ctx.db.query(`SELECT stats FROM traders WHERE id=$1`, [traderId])).rows[0]?.stats ?? {};
     const closed = n(stats.closedPositions);
     const rate = n(stats.winRate);
-    return { equity: account.equity, openValue: account.totalNotional, openPositions, winRate: rate !== null && (closed === null || closed > 0) ? rate : null };
+    return rate !== null && (closed === null || closed > 0) ? rate : null;
+  }
+
+  /** The trader's dollar and open-copy limits (their own, the win-rate option, or the defaults). */
+  private async traderLimits(st: AllSettings, o: { maxExposureUsd?: number; maxOpenCopies?: number }, traderId: string): Promise<TraderLimits> {
+    const needsWinRate = st.risk.traderLimitByWinRate && o.maxExposureUsd === undefined;
+    return resolveTraderLimits(st.risk, o, needsWinRate ? await this.traderWinRate(traderId) : null);
   }
 
   private async riskFor(s: SignalRow, st: AllSettings, mode: TradingMode, kind: 'open' | 'increase', notional: number, leverage: number,
-    account: AccountState, mids: Record<string, number>, traderId: string, traderLimit: number | null,
+    account: AccountState, mids: Record<string, number>, traderId: string, limits: TraderLimits,
     assets: { allowedAssets: string[]; blockedAssets: string[] }, tradingState: import('../state/store.js').TradingStateName, ownPositionId?: string) {
     const positions = await activePositions(this.ctx.db, mode);
     const exp = computeExposure(positions, mids);
@@ -605,7 +619,8 @@ export class SignalProcessor {
       tradingState, kind, coin: s.coin!, direction: s.direction!, orderNotional: notional, leverage, signalAgeSec: signalAge,
       dailyPnl: await dailyPnl(this.ctx.db, mode, positions, mids, this.ctx.now()), equity: account.equity,
       peakEquity: await peakEquity(this.ctx.db, mode, resetAt), available: account.available, totalExposure: exp.total,
-      assetExposure: exp.byCoin[s.coin!] ?? 0, traderExposure: exp.byTrader[traderId] ?? 0, traderExposureLimit: traderLimit,
+      assetExposure: exp.byCoin[s.coin!] ?? 0, traderExposure: exp.byTrader[traderId] ?? 0, traderExposureLimit: limits.usd,
+      traderLimitNote: limits.usdWhy, traderOpenCopies: exp.byTraderCount[traderId] ?? 0, traderOpenCopiesLimit: limits.openCopies,
       openPositions: exp.openCount, consecutiveApiFailures: (await this.ctx.state.get<number>('consecutive_api_failures')) ?? 0,
       oppositeCopyOpen: opposite, unmanagedExchangePosition: unmanaged, assetKnown: !!asset, assetDelisted: !!asset?.isDelisted,
       reconcileBlocked: !!reconcile?.blocked && reconcile.mode === mode,

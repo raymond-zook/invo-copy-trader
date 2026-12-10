@@ -59,8 +59,9 @@ choice is recorded in the trade's sizing steps. `maxPositionUsd`, the minimum tr
 limits apply as for any mode; increases and reductions keep following the trader's size changes. A
 per-trader sizing override replaces the global mode for that trader.
 
-Per-trader overrides (trader page): sizing mode and amount, max position, leverage cap, allowed
-assets, and copy increases/reductions.
+Per-trader overrides (trader page): sizing mode and amount, max position, leverage cap, max total
+exposure to the trader (wins over `maxExposurePerTraderUsd` and the win-rate limit), max open copies of
+the trader (applies even when `maxOpenCopiesPerTrader` is off), allowed assets, and copy increases/reductions.
 
 Portfolios (trader page): each of a followed trader's Invo portfolios has a **Follow** button.
 - **Following a portfolio** makes the worker read its open trades straight from Invo every
@@ -98,6 +99,9 @@ old trade that merely becomes visible in the three-asset summary is not reported
 | `maxDrawdownPct` | 25 | From peak equity. Pauses entries. Use "Reset drawdown peak" after a withdrawal. |
 | `maxTotalExposureUsd` / `maxExposurePerAssetUsd` / `maxExposurePerTraderUsd` | 2000 / 500 / 500 | Notional, checked before every entry/increase. |
 | `traderLimitPolicy` | cap | An entry or increase that would take the trader past their limit (`maxExposurePerTraderUsd`, or the trader's own "max total exposure" override): `cap` shrinks it so the trader's total equals the limit (rounded down to the lot, logged as a deviation; rejected when less than the minimum trade is left), `reject` rejects it. |
+| `traderLimitByWinRate` | false | **On:** each trader's dollar limit is `traderLimitHighUsd` when their Invo win rate is at or above `traderLimitWinRatePct`, else `traderLimitLowUsd` (traders with no closed trades get the low one), instead of `maxExposurePerTraderUsd`. A trader's own limit (trader page) still wins. Shrinking or rejecting follows `traderLimitPolicy`; a rejection names the limit and the win rate. |
+| `traderLimitWinRatePct` / `traderLimitHighUsd` / `traderLimitLowUsd` | 85 / 500 / 250 | The threshold and the two limits for `traderLimitByWinRate`. |
+| `maxOpenCopiesPerTrader` | empty (off) | At most this many copies of one trader open at once; a new position from a trader at the limit is rejected (adds and closes are not affected). A trader's own number (trader page, "max open copies") applies even when this is empty. |
 | `maxSignalAgeSec` | 120 | Older entries are rejected. **Exits are honoured whatever their age.** |
 | `minFreeMarginUsd` | 0 | |
 | `apiFailurePauseThreshold` | 5 | Consecutive Invo/HL failures before entries pause. |

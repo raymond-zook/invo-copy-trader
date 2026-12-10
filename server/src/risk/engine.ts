@@ -33,7 +33,12 @@ export interface RiskContext {
   assetExposure: number;
   traderExposure: number;
   traderExposureLimit: number | null;
+  /** why the trader's dollar limit, shown in the message (win-rate limits) */
+  traderLimitNote?: string | null;
   openPositions: number;
+  /** the trader's copies open now, and the most allowed at once (null/undefined = no limit) */
+  traderOpenCopies?: number;
+  traderOpenCopiesLimit?: number | null;
   consecutiveApiFailures: number;
   /** another copied position on this coin in the opposite direction */
   oppositeCopyOpen: boolean;
@@ -77,13 +82,18 @@ export function evaluateEntryRisk(l: RiskLimits, c: RiskContext): { passed: bool
     const ok = c.openPositions < l.maxOpenPositions;
     add('max_open_positions', ok, ok ? 'below max open positions' : `already ${c.openPositions} open positions (max ${l.maxOpenPositions})`, c.openPositions, l.maxOpenPositions);
   }
+  if (c.kind === 'open' && c.traderOpenCopiesLimit != null) {
+    const n = c.traderOpenCopies ?? 0;
+    const ok = n < c.traderOpenCopiesLimit;
+    add('max_trader_open_copies', ok, ok ? 'below this trader\'s open-copy limit' : `this trader already has ${n} open ${n === 1 ? 'copy' : 'copies'} (max ${c.traderOpenCopiesLimit})`, n, c.traderOpenCopiesLimit);
+  }
   const tot = c.totalExposure + c.orderNotional;
   add('max_total_exposure', tot <= l.maxTotalExposureUsd, tot <= l.maxTotalExposureUsd ? 'within total exposure' : `total exposure would be $${tot.toFixed(2)} (max $${l.maxTotalExposureUsd})`, Number(tot.toFixed(2)), l.maxTotalExposureUsd);
   const asset = c.assetExposure + c.orderNotional;
   add('max_asset_exposure', asset <= l.maxExposurePerAssetUsd, asset <= l.maxExposurePerAssetUsd ? 'within asset exposure' : `${c.coin} exposure would be $${asset.toFixed(2)} (max $${l.maxExposurePerAssetUsd})`, Number(asset.toFixed(2)), l.maxExposurePerAssetUsd);
   const tLimit = c.traderExposureLimit ?? l.maxExposurePerTraderUsd;
   const tr = c.traderExposure + c.orderNotional;
-  add('max_trader_exposure', tr <= tLimit, tr <= tLimit ? 'within trader allocation' : `trader exposure would be $${tr.toFixed(2)} (max $${tLimit})`, Number(tr.toFixed(2)), tLimit);
+  add('max_trader_exposure', tr <= tLimit, tr <= tLimit ? 'within trader allocation' : `trader exposure would be $${tr.toFixed(2)} (max $${tLimit}${c.traderLimitNote ? `, ${c.traderLimitNote}` : ''})`, Number(tr.toFixed(2)), tLimit);
   const margin = c.orderNotional / Math.max(1, c.leverage);
   const marginOk = margin + l.minFreeMarginUsd <= c.available;
   add('sufficient_margin', marginOk, marginOk ? 'sufficient margin' : `needs $${margin.toFixed(2)} margin (+$${l.minFreeMarginUsd} reserve), available $${c.available.toFixed(2)}`, Number(margin.toFixed(2)), Number(c.available.toFixed(2)));

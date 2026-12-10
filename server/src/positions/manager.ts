@@ -24,16 +24,21 @@ export async function activePositions(db: pg.Pool | pg.PoolClient, mode?: Tradin
   return rows.map(mapPosition);
 }
 
-export interface Exposure { total: number; byCoin: Record<string, number>; byTrader: Record<string, number>; openCount: number }
+export interface Exposure {
+  total: number; byCoin: Record<string, number>; byTrader: Record<string, number>; openCount: number;
+  /** open copies per trader (counted like openCount) */
+  byTraderCount: Record<string, number>;
+}
 
 export function computeExposure(positions: PositionRow[], mids: Record<string, number>): Exposure {
-  const e: Exposure = { total: 0, byCoin: {}, byTrader: {}, openCount: 0 };
+  const e: Exposure = { total: 0, byCoin: {}, byTrader: {}, openCount: 0, byTraderCount: {} };
   for (const p of positions) {
     if (p.size <= 0 && p.status !== 'opening') continue;
     const v = p.size * (mids[p.coin] ?? p.entry_price ?? 0);
     e.total += v;
     e.byCoin[p.coin] = (e.byCoin[p.coin] ?? 0) + v;
     e.byTrader[p.trader_id] = (e.byTrader[p.trader_id] ?? 0) + v;
+    e.byTraderCount[p.trader_id] = (e.byTraderCount[p.trader_id] ?? 0) + 1;
     e.openCount++;
   }
   return e;

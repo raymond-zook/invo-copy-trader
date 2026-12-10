@@ -42,6 +42,19 @@ describe('risk engine', () => {
   it('unknown signal time fails closed', () => expect(fail({ signalAgeSec: null })).toEqual(['signal_fresh']));
   it('daily loss', () => expect(fail({ dailyPnl: -100 })).toEqual(['daily_loss']));
   it('drawdown', () => expect(fail({ equity: 700, peakEquity: 1000 })).toEqual(['max_drawdown']));
+  it('per-trader open-copy limit: off unless set, new positions only', () => {
+    expect(fail({ traderOpenCopies: 9 })).toEqual([]);
+    expect(fail({ traderOpenCopies: 9, traderOpenCopiesLimit: null })).toEqual([]);
+    expect(fail({ traderOpenCopies: 2, traderOpenCopiesLimit: 3 })).toEqual([]);
+    expect(fail({ traderOpenCopies: 3, traderOpenCopiesLimit: 3 })).toEqual(['max_trader_open_copies']);
+    expect(fail({ traderOpenCopies: 3, traderOpenCopiesLimit: 3, kind: 'increase' })).toEqual([]);
+    expect(evaluateEntryRisk(limits, { ...ok, traderOpenCopies: 1, traderOpenCopiesLimit: 1 }).failed[0].message).toBe('this trader already has 1 open copy (max 1)');
+  });
+  it('the trader limit message says why when it comes from the win rate', () => {
+    const r = evaluateEntryRisk(limits, { ...ok, traderExposure: 240, traderExposureLimit: 250, traderLimitNote: 'win rate 80%, below 85%' });
+    expect(r.failed.map(f => f.message)).toEqual(['trader exposure would be $290.00 (max $250, win rate 80%, below 85%)']);
+    expect(evaluateEntryRisk(limits, { ...ok, traderExposure: 380 }).failed.map(f => f.message)).toEqual(['trader exposure would be $430.00 (max $400)']);
+  });
   it('max open positions (open only)', () => {
     expect(fail({ openPositions: 3 })).toEqual(['max_open_positions']);
     expect(fail({ openPositions: 3, kind: 'increase' })).toEqual([]);
