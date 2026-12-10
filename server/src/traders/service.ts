@@ -128,22 +128,29 @@ export class TraderService {
     });
   }
 
-  /** Follow in the app AND on Invo (the Invo follow is what puts their trades in our "following" feed). */
-  async follow(invoUserId: string, source: 'manual' | 'auto', actor: string) {
+  /**
+   * Follow in the app AND on Invo (the Invo follow is what puts their trades in our "following" feed).
+   * source: manual, auto (discovery) or invo (auto-imported because the Invo account follows them).
+   * No Invo follow call is made when the Invo account already follows them (imports, and traders whose
+   * Invo follow was kept when you unfollowed them here).
+   */
+  async follow(invoUserId: string, source: 'manual' | 'auto' | 'invo', actor: string, opts: { alreadyOnInvo?: boolean } = {}) {
     invoUserId = await this.resolveId(invoUserId);
     if (!/^[A-Za-z0-9_.-]{2,128}$/.test(invoUserId)) throw new Error('invalid Invo user id');
     const blk = (await this.ctx.db.query(
       `SELECT 1 FROM blacklisted_traders b JOIN traders t ON t.id=b.trader_id WHERE t.invo_user_id=$1`, [invoUserId])).rows[0];
-    if (blk && source === 'auto') throw new Error('trader is blacklisted');
+    if (blk && source !== 'manual') throw new Error('trader is blacklisted');
     const t = await this.upsertTrader(invoUserId);
-    const existing = (await this.ctx.db.query(`SELECT status FROM followed_traders WHERE trader_id=$1`, [t.id])).rows[0];
+    const existing = (await this.ctx.db.query(`SELECT status, invo_follow_status FROM followed_traders WHERE trader_id=$1`, [t.id])).rows[0];
     if (existing?.status === 'active') {
       // Already followed in the app: nothing to do (no duplicate Invo call, no duplicate alert).
       return { traderId: t.id, username: t.username as string | null, alreadyFollowing: true, invoFollowStatus: 'skipped' as const, invoError: null };
     }
     let invoStatus: 'ok' | 'failed' | 'not_required' = 'not_required';
     let invoErr: string | null = null;
-    if (this.ctx.invo) {
+    if (opts.alreadyOnInvo || existing?.invo_follow_status === 'kept') {
+      invoStatus = 'ok';
+    } else if (this.ctx.invo) {
       try { await this.ctx.invo.followUser(invoUserId); invoStatus = 'ok'; } catch (e) { invoStatus = 'failed'; invoErr = errMsg(e); }
     } else { invoStatus = 'failed'; invoErr = 'Invo credentials not configured'; }
     await this.ctx.db.query(
@@ -163,7 +170,7 @@ export class TraderService {
     }
     // notify only now, so the alert shows the username rather than the raw id
     await this.ctx.events.notify('trader_followed',
-      `👤 Now following ${traderLabel(username, invoUserId)}${source === 'auto' ? ' (auto-followed by discovery)' : ''}${invoStatus !== 'ok' ? ` — Invo follow ${invoStatus}: ${invoErr}` : ''}`);
+      `👤 Now following ${traderLabel(username, invoUserId)}${source === 'auto' ? ' (auto-followed by discovery)' : source === 'invo' ? ' (auto-imported: you follow them on Invo)' : ''}${invoStatus !== 'ok' ? ` — Invo follow ${invoStatus}: ${invoErr}` : ''}`);
     return { traderId: t.id, username, alreadyFollowing: false, invoFollowStatus: invoStatus, invoError: invoErr };
   }
 
@@ -178,6 +185,10 @@ export class TraderService {
     const f = (await this.ctx.db.query('SELECT * FROM followed_traders WHERE trader_id=$1', [traderId])).rows[0];
     if (!f || f.status !== 'active') throw new Error('trader is not followed');
     await this.ctx.db.query(`UPDATE followed_traders SET status='unfollowed', unfollowed_at=now(), unfollow_policy=$2 WHERE trader_id=$1`, [traderId, policy]);
+    // "never unfollow on Invo": the Invo follow stays, and is marked so it is never removed later
+    if (await this.keepInvoFollows()) {
+      await this.ctx.db.query(`UPDATE followed_traders SET invo_follow_status='kept' WHERE trader_id=$1 AND invo_follow_status='ok'`, [traderId]);
+    }
     const copies = (await activePositions(this.ctx.db)).filter(p => p.trader_id === traderId);
     const results: string[] = [];
     if (policy === 'manual_review') {
@@ -202,8 +213,42 @@ export class TraderService {
     return { results };
   }
 
+  private async keepInvoFollows() { return (await this.ctx.settings.getAll()).discovery.neverUnfollowOnInvo; }
+
+  /**
+   * Follows here everyone the Invo account follows who is not followed here yet (at most `max` per
+   * run; the rest next time). Skipped: blacklisted traders, and traders you unfollowed here while the
+   * Invo follow stayed (you stopped copying them on purpose). A trader the bot had already unfollowed
+   * on Invo, whom you then followed again on Invo, is imported again.
+   */
+  async importInvoFollows(actor: string, max = 25) {
+    const { traders } = await this.invoFollowing();
+    const ids = traders.map(r => r.invoUserId);
+    const invoStatus = new Map<string, string>((ids.length ? (await this.ctx.db.query(
+      `SELECT t.invo_user_id, f.invo_follow_status FROM traders t JOIN followed_traders f ON f.trader_id=t.id WHERE t.invo_user_id = ANY($1)`, [ids])).rows : [])
+      .map((r: any) => [r.invo_user_id, r.invo_follow_status]));
+    const imported: string[] = []; const failed: { username: string; error: string }[] = [];
+    let skippedUnfollowed = 0, skippedBlacklisted = 0, deferred = 0;
+    for (const r of traders) {
+      if (r.following) continue;
+      if (r.blacklisted) { skippedBlacklisted++; continue; }
+      if (r.unfollowedBefore && invoStatus.get(r.invoUserId) !== 'not_required') { skippedUnfollowed++; continue; }
+      if (imported.length + failed.length >= max) { deferred++; continue; }
+      try {
+        const out = await this.follow(r.invoUserId, 'invo', actor, { alreadyOnInvo: true });
+        if (!out.alreadyFollowing) imported.push(out.username ?? r.username);
+      } catch (e) { failed.push({ username: r.username, error: errMsg(e) }); }
+    }
+    if (failed.length) {
+      await this.ctx.events.system('invo_import_failed', 'warn',
+        `Auto-import from Invo: could not follow ${failed.map(f => `@${f.username} (${f.error})`).join(', ')}`);
+    }
+    return { imported, failed, skippedUnfollowed, skippedBlacklisted, deferred };
+  }
+
   /** Unfollow on Invo only once no copies remain (keeps exit signals flowing). */
   async maybeInvoUnfollow(traderId: string) {
+    if (await this.keepInvoFollows()) return false;
     const t = (await this.ctx.db.query(
       `SELECT t.invo_user_id, f.status, f.invo_follow_status FROM traders t JOIN followed_traders f ON f.trader_id=t.id WHERE t.id=$1`, [traderId])).rows[0];
     if (!t || t.status !== 'unfollowed' || t.invo_follow_status !== 'ok') return false;
@@ -300,7 +345,10 @@ export class TraderService {
     await this.ctx.db.query(
       `UPDATE followed_portfolios SET status='unfollowed', unfollowed_at=now(), watch_baseline_at=NULL WHERE portfolio_id=$1`, [portfolioId]);
     let invoStatus: string | null = fp.invo_follow_status;
-    if (fp.invo_follow_status === 'ok' && this.ctx.invo) {
+    if (fp.invo_follow_status === 'ok' && await this.keepInvoFollows()) {
+      invoStatus = 'kept';
+      await this.ctx.db.query(`UPDATE followed_portfolios SET invo_follow_status='kept' WHERE portfolio_id=$1`, [portfolioId]);
+    } else if (fp.invo_follow_status === 'ok' && this.ctx.invo) {
       try {
         await this.ctx.invo.unfollowPortfolio(portfolioId);
         invoStatus = 'not_required';

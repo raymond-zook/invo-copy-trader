@@ -141,6 +141,18 @@ Other discovery behaviour:
   it counts as failed.
 - Auto-follow never follows blacklisted traders or traders you deliberately unfollowed.
 
+### Invo follows
+
+- `autoImportInvoFollows` (default **off**): every `invoImportIntervalMinutes` (default 10) the worker reads
+  who your Invo account follows and follows each of them here (shown as "from Invo"), so their new trades
+  are copied. No new Invo follow is made (you already follow them there). Never imported: blacklisted
+  traders, and traders you unfollowed here while their Invo follow stayed. A trader the bot had unfollowed
+  on Invo whom you then follow again on Invo is imported again. At most 25 per run; the rest follow on the
+  next run. The "Import from Invo" button still lets you pick traders by hand.
+- `neverUnfollowOnInvo` (default **off**): off, unfollowing a trader here also unfollows them on Invo once
+  their copies have closed (and unfollowing a portfolio unfollows it on Invo). On, Invo follows are left in
+  place; those are marked "kept" and are never removed later, even if you switch the option off again.
+
 ## Notifications
 
 Telegram, with a toggle for each event. The bot token and chat id show as **valid** in Settings → Connections

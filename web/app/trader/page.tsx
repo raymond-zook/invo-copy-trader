@@ -67,7 +67,7 @@ function TraderDetail() {
               <div>
                 <div className="text-xs text-muted">Invo user ID</div><div className="num text-sm break-all">{t.invo_user_id}</div>
                 <div className="mt-2 flex flex-wrap gap-1">
-                  {followed ? <Badge color={t.follow_source === 'auto' ? 'amber' : 'blue'}>{t.follow_source === 'auto' ? 'auto-followed' : 'manually followed'}</Badge> : <Badge>not followed</Badge>}
+                  {followed ? <Badge color={t.follow_source === 'auto' ? 'amber' : t.follow_source === 'invo' ? 'green' : 'blue'}>{t.follow_source === 'auto' ? 'auto-followed' : t.follow_source === 'invo' ? 'imported from your Invo follows' : 'manually followed'}</Badge> : <Badge>not followed</Badge>}
                   {t.blacklist_reason != null && <Badge color="red">blacklisted{t.blacklist_reason ? `: ${t.blacklist_reason}` : ''}</Badge>}
                   {t.qualified === true && <Badge color="green">meets criteria</Badge>}{t.qualified === false && <Badge>does not meet criteria</Badge>}
                 </div>

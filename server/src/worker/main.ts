@@ -15,6 +15,7 @@ import { checkSourceExits } from '../signals/source-exits.js';
 import { checkUnpostedTrades } from '../signals/unposted.js';
 import { watchFollowedPortfolios } from '../signals/portfolio-watch.js';
 import { checkInvoAppVersion } from '../invo/app-version.js';
+import { autoImportInvoFollows } from '../traders/invo-import.js';
 import { DiscoveryService } from '../discovery/service.js';
 import { NotificationService } from '../notifications/telegram.js';
 import { TraderService } from '../traders/service.js';
@@ -97,6 +98,8 @@ export async function startWorker(ctx: Ctx, opts: { listen?: boolean; loadCreden
   } });
   // daily (hourly retry after a failed check): does Invo want the bot's app version upgraded?
   runner.start({ name: 'invo_app_version', interval: () => 3600, run: async () => { await checkInvoAppVersion(ctx); } });
+  // when switched on: follow here the traders the Invo account follows (gated by its own interval)
+  runner.start({ name: 'invo_import', interval: () => 60, run: async () => { await autoImportInvoFollows(ctx); } });
   runner.start({
     name: 'discovery', interval: () => 60,
     run: async () => {

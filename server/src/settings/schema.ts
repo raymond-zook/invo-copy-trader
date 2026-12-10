@@ -74,6 +74,14 @@ export const DiscoverySettings = z.object({
   maxDrawdownPct: z.number().min(0).max(100).nullable().default(null),
   excludeLiquidated: z.boolean().default(true),
   feedPagesToScan: z.number().int().min(0).max(20).default(5),
+  /**
+   * follow here, automatically, everyone the connected Invo account follows (checked every
+   * invoImportIntervalMinutes). Never re-follows blacklisted traders or ones you unfollowed here.
+   */
+  autoImportInvoFollows: z.boolean().default(false),
+  invoImportIntervalMinutes: z.number().int().min(5).max(1440).default(10),
+  /** unfollowing a trader or portfolio here leaves the Invo follow in place (off: it is unfollowed on Invo too) */
+  neverUnfollowOnInvo: z.boolean().default(false),
 }).strict();
 
 export const RiskSettings = z.object({

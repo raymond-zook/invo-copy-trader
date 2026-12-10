@@ -73,7 +73,7 @@ export default function Traders() {
                   <div className="truncate text-[11px] text-muted">{t.invo_user_id}</div>
                 </div>
                 <div className="flex flex-wrap justify-end gap-1">
-                  {followed && <Badge color={t.follow_source === 'auto' ? 'amber' : 'blue'}>{t.follow_source === 'auto' ? 'auto-followed' : 'manual'}</Badge>}
+                  {followed && <Badge color={t.follow_source === 'auto' ? 'amber' : t.follow_source === 'invo' ? 'green' : 'blue'}>{t.follow_source === 'auto' ? 'auto-followed' : t.follow_source === 'invo' ? 'from Invo' : 'manual'}</Badge>}
                   {followed && !t.copy_enabled && <Badge color="gray">copy off</Badge>}
                   {t.blacklist_reason !== null && t.blacklist_reason !== undefined && <Badge color="red">blacklisted</Badge>}
                   {t.evaluation_status === 'pending_evaluation' && <Badge color="gray">pending</Badge>}
