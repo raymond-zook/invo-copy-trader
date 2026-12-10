@@ -8,7 +8,7 @@ import { emergencyStop } from './emergency.js';
 import { livePreflight, loadCredentialedClients } from './bootstrap.js';
 import { mapPosition } from '../positions/manager.js';
 import { PaperExchange } from '../exchange/paper.js';
-import { sendTelegram } from '../notifications/telegram.js';
+import { recordTelegramOutcome, sendTelegram } from '../notifications/telegram.js';
 import { errMsg } from '../lib/util.js';
 
 export const COMMAND_KINDS = [
@@ -94,7 +94,8 @@ export async function runCommand(ctx: Ctx, kind: CommandKind, payload: any, acto
       const token = await ctx.creds.get('telegram_bot_token');
       const chat = await ctx.creds.get('telegram_chat_id');
       if (!token || !chat) throw new Error('Telegram bot token and chat id must be configured');
-      await sendTelegram(token, chat, '[CopyTrader] Test notification ✅');
+      try { await sendTelegram(token, chat, '[CopyTrader] Test notification ✅'); } catch (e) { await recordTelegramOutcome(ctx.creds, e); throw e; }
+      await recordTelegramOutcome(ctx.creds, null);
       return { sent: true };
     }
     case 'reload_credentials': {

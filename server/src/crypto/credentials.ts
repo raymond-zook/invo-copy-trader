@@ -42,6 +42,11 @@ export class CredentialStore {
     await this.db.query('UPDATE authentication_credentials SET status=$2, last_error=$3 WHERE kind=$1', [kind, status, lastError]);
   }
 
+  /** Mark credentials verified after they were used successfully (no write when already valid). */
+  async markValid(kinds: CredentialKind[]) {
+    await this.db.query(`UPDATE authentication_credentials SET status='valid', last_error=NULL WHERE kind = ANY($1) AND status IS DISTINCT FROM 'valid'`, [kinds]);
+  }
+
   async remove(kind: CredentialKind) {
     await this.db.query('DELETE FROM authentication_credentials WHERE kind=$1', [kind]);
   }

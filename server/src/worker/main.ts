@@ -14,6 +14,7 @@ import { reconcile, recoverInflightOrders, recoverProcessingSignals } from '../p
 import { checkSourceExits } from '../signals/source-exits.js';
 import { checkUnpostedTrades } from '../signals/unposted.js';
 import { watchFollowedPortfolios } from '../signals/portfolio-watch.js';
+import { checkInvoAppVersion } from '../invo/app-version.js';
 import { DiscoveryService } from '../discovery/service.js';
 import { NotificationService } from '../notifications/telegram.js';
 import { TraderService } from '../traders/service.js';
@@ -94,6 +95,8 @@ export async function startWorker(ctx: Ctx, opts: { listen?: boolean; loadCreden
     const r = await watchFollowedPortfolios(ctx);
     if (r.newSignals) runner.wake('signals');
   } });
+  // daily (hourly retry after a failed check): does Invo want the bot's app version upgraded?
+  runner.start({ name: 'invo_app_version', interval: () => 3600, run: async () => { await checkInvoAppVersion(ctx); } });
   runner.start({
     name: 'discovery', interval: () => 60,
     run: async () => {

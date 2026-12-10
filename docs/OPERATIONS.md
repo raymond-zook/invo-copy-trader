@@ -74,7 +74,7 @@ The **Positions** page shows each copy next to its exchange position. Actions:
 | Server rebooted | Same as above (`restart: unless-stopped`). |
 | Database lost | Restore the latest backup (BACKUP.md). Trading comes back paused. Reconciliation compares the restored state with the exchange and flags differences; positions opened after the backup show as *unmanaged* and are never touched automatically. Close or adopt them manually. |
 | Lost `MASTER_KEY` | Set a new key and re-enter all credentials in Connections. |
-| Invo changed its API | Ingestion errors show up in System health and Telegram. Entries pause after the threshold. Exits for known positions still work through Hyperliquid. Bump `INVO_APP_VERSION` if Invo rejects the app version. |
+| Invo changed its API | Ingestion errors show up in System health and Telegram. Entries pause after the threshold. Exits for known positions still work through Hyperliquid. Bump `INVO_APP_VERSION` if Invo rejects the app version; the daily version check alerts when Invo recommends or requires an upgrade. |
 
 ## Logs
 

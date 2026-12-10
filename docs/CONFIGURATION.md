@@ -22,7 +22,8 @@ There are two layers of configuration:
 | `HL_BUILDER_FEE_TENTHS_BPS` | 35 | 35 = 0.035%. Unit is tenths of a basis point. Attached only while `execution.invoRecordPositions` is on; `0` disables it entirely. The preflight checks your approved max (only when reporting is on). |
 | `INVO_REFRESH_TOKEN`, `HL_AGENT_KEY`, `WALLET_ADDRESS`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | empty | Optional bootstrap. They are copied **encrypted** into the DB on start, and it is better to enter them in the dashboard instead. |
 | `LOG_LEVEL` | info | Secrets are redacted from logs. |
-| `INVO_API_BASE` / `INVO_APP_VERSION` | api.invoapp.com / 0.0.75 | Invo rejects unknown app versions. Bump this if Invo updates. |
+| `INVO_API_BASE` / `INVO_APP_VERSION` | api.invoapp.com / 0.0.96 | The bot identifies itself to Invo as this app version (`x-app-version`), as Invo's web app does. Once a day the worker asks Invo (`/app_requires_upgrade`, the check Invo's app makes at start) whether it must upgrade, and alerts on Telegram (as an API-failure alert) and in System health when the answer becomes "recommended" or "required". Bump it to the version Invo's current web app sends, then restart. |
+| `INVO_APP_RELEASE` / `INVO_APP_BUILD_NUMBER` | 1.1.10 / 94 | Sent as `x-app-release` / `x-app-build-number`, like Invo's web app (the values in app.invoapp.com/version.json). Left out when empty. |
 | `WORKER_STALE_SEC` | 60 | Heartbeat age at which the dashboard shows the worker as down. |
 | `BACKUP_RETENTION_DAYS` / `BACKUP_HOUR_UTC` | 14 / 3 | Nightly `pg_dump`. |
 
@@ -138,7 +139,11 @@ Other discovery behaviour:
 
 ## Notifications
 
-Telegram, with a toggle for each event:
+Telegram, with a toggle for each event. The bot token and chat id show as **valid** in Settings → Connections
+once a message (or the test message) is delivered with them. If Telegram rejects one of them (a wrong or revoked bot
+token; a wrong chat id, or the bot was blocked or removed), that one shows as **invalid** with Telegram's reason.
+Temporary failures (rate limits, timeouts) leave the status unchanged.
+
 - trader followed
 - source signal (off by default; noisy)
 - trade copied, trade rejected

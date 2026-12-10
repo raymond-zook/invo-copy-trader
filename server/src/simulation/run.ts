@@ -25,7 +25,7 @@ export async function runSimulation(db: pg.Pool, env: Env, log: (s: string) => v
   await paper.resetAccount(1000);
   ctx.exchanges = { paper, live: null };
   const invo = new FakeInvo();
-  ctx.invo = new InvoClient({ baseUrl: 'https://invo.simulated', appVersion: env.INVO_APP_VERSION, fetchImpl: invo.fetch }, { getRefreshToken: async () => invo.refreshToken });
+  ctx.invo = new InvoClient({ baseUrl: 'https://invo.simulated', appVersion: env.INVO_APP_VERSION, appRelease: env.INVO_APP_RELEASE, appBuildNumber: env.INVO_APP_BUILD_NUMBER, fetchImpl: invo.fetch }, { getRefreshToken: async () => invo.refreshToken });
   const mids = await market.allMids();
   const px = (c: string) => mids[c];
 

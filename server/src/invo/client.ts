@@ -37,6 +37,9 @@ export interface InvoCredentialHooks {
 export interface InvoClientOptions {
   baseUrl: string;
   appVersion: string;
+  /** x-app-release and x-app-build-number, as Invo's web app sends them; left out when empty */
+  appRelease?: string;
+  appBuildNumber?: string;
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
   initialAccessToken?: string | null;
@@ -70,10 +73,10 @@ export class InvoClient {
   }
 
   private headers(token?: string): Record<string, string> {
-    const h: Record<string, string> = {
-      'x-app-version': this.opts.appVersion,
-      'x-platform': 'web',
-    };
+    const h: Record<string, string> = { 'x-app-version': this.opts.appVersion };
+    if (this.opts.appRelease) h['x-app-release'] = this.opts.appRelease;
+    if (this.opts.appBuildNumber) h['x-app-build-number'] = this.opts.appBuildNumber;
+    h['x-platform'] = 'web';
     if (token) h.Authorization = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
     return h;
   }
@@ -157,6 +160,19 @@ export class InvoClient {
 
   post(path: string, body: unknown) { return this.request('POST', path, body); }
   get(path: string) { return this.request('GET', path); }
+
+  /**
+   * The check Invo's own app makes at start (POST /app_requires_upgrade { appVersion }, from
+   * app.invoapp.com/main.dart.js): must this app version upgrade, or is an upgrade recommended?
+   */
+  async appRequiresUpgrade(appVersion = this.opts.appVersion): Promise<{ forceUpgrade: boolean; recommendUpgrade: boolean }> {
+    const path = '/v1_0/app_requires_upgrade';
+    const r: any = await this.post(path, { appVersion });
+    if (typeof r?.forceUpgrade !== 'boolean' || typeof r?.recommendUpgrade !== 'boolean') {
+      throw new InvoApiError('Invo app_requires_upgrade: unexpected reply', 200, path);
+    }
+    return { forceUpgrade: r.forceUpgrade, recommendUpgrade: r.recommendUpgrade };
+  }
 
   // ── Discovery ──
   discoverTraders(filter: 'trending' | 'all' | 'user', page = 1, size = 50, userId?: string) {

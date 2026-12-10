@@ -63,7 +63,10 @@ export async function loadCredentialedClients(ctx: Ctx): Promise<{ live: boolean
   if (refresh) {
     const cachedAccess = await ctx.creds.get('invo_access_token');
     ctx.invo = new InvoClient(
-      { baseUrl: ctx.env.INVO_API_BASE, appVersion: ctx.env.INVO_APP_VERSION, initialAccessToken: cachedAccess },
+      {
+        baseUrl: ctx.env.INVO_API_BASE, appVersion: ctx.env.INVO_APP_VERSION, appRelease: ctx.env.INVO_APP_RELEASE,
+        appBuildNumber: ctx.env.INVO_APP_BUILD_NUMBER, initialAccessToken: cachedAccess,
+      },
       {
         getRefreshToken: () => ctx.creds.get('invo_refresh_token'),
         onAccessToken: async (tok, exp) => {

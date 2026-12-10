@@ -24,7 +24,11 @@ const EnvSchema = z.object({
   HL_BUILDER_ADDRESS: z.string().default('0x557edb253b1d7ed5f15b248a5a3fd919fa5d3c81'),
   HL_BUILDER_FEE_TENTHS_BPS: z.coerce.number().int().min(0).max(100).default(35),
   INVO_API_BASE: z.string().default('https://api.invoapp.com'),
-  INVO_APP_VERSION: z.string().default('0.0.75'),
+  /** Sent to Invo as x-app-version / x-app-release / x-app-build-number, as Invo's web app does
+   *  (app.invoapp.com: the version in main.dart.js, release and build from its version.json). */
+  INVO_APP_VERSION: z.string().default('0.0.96'),
+  INVO_APP_RELEASE: z.string().default('1.1.10'),
+  INVO_APP_BUILD_NUMBER: z.string().default('94'),
   /** Optional bootstrap of credentials from env (they are copied encrypted into the DB on first start). */
   INVO_REFRESH_TOKEN: z.string().optional(),
   HL_AGENT_KEY: z.string().optional(),

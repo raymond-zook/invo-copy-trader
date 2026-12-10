@@ -10,12 +10,16 @@ afterEach(async () => { await t.close(); });
 function fakeTelegram() {
   const calls: { url: string; body: any }[] = [];
   let fail = 0;
+  let reply = { status: 429, text: 'Too Many Requests' };
   const fetchImpl = (async (url: string, init: RequestInit) => {
     calls.push({ url, body: JSON.parse(String(init.body)) });
-    if (fail > 0) { fail--; return new Response('Too Many Requests', { status: 429 }); }
+    if (fail > 0) { fail--; return new Response(reply.text, { status: reply.status }); }
     return new Response(JSON.stringify({ ok: true }), { status: 200 });
   }) as unknown as typeof fetch;
-  return { calls, fetchImpl, failNext: (n: number) => { fail = n; } };
+  return {
+    calls, fetchImpl,
+    failNext: (n: number, status = 429, text = 'Too Many Requests') => { fail = n; reply = { status, text }; },
+  };
 }
 
 const statuses = async () => (await t.db.query(`SELECT kind, status, attempts, error FROM notifications ORDER BY id`)).rows;
@@ -56,6 +60,40 @@ describe('Telegram notifications', () => {
     expect(JSON.stringify(await statuses())).not.toContain(token);
     expect(await svc.drain()).toBe(1);
     expect((await statuses())[2].status).toBe('sent');
+  });
+
+  it('marks the Telegram settings verified after a delivery, and the one Telegram rejects as invalid', async () => {
+    const status = async () => Object.fromEntries((await t.ctx.creds.list()).filter(c => c.kind.startsWith('telegram')).map(c => [c.kind, [c.status, c.lastError]]));
+    await t.ctx.creds.set('telegram_bot_token', '1:abc');
+    await t.ctx.creds.set('telegram_chat_id', '42');
+    await t.ctx.settings.update('notifications', { telegramEnabled: true }, 'test');
+    const tg = fakeTelegram();
+    const svc = new NotificationService(t.db, t.ctx.settings, t.ctx.creds, tg.fetchImpl);
+    expect(await status()).toEqual({ telegram_bot_token: ['unverified', null], telegram_chat_id: ['unverified', null] });
+
+    tg.failNext(1); // a transient failure says nothing about the settings
+    await t.ctx.events.notify('trade_copied', 'one');
+    await svc.drain();
+    expect(await status()).toEqual({ telegram_bot_token: ['unverified', null], telegram_chat_id: ['unverified', null] });
+    await svc.drain();
+    expect(await status()).toEqual({ telegram_bot_token: ['valid', null], telegram_chat_id: ['valid', null] });
+
+    tg.failNext(1, 400, '{"ok":false,"error_code":400,"description":"Bad Request: chat not found"}');
+    await t.ctx.events.notify('trade_copied', 'two');
+    await svc.drain();
+    let s = await status();
+    expect(s.telegram_bot_token).toEqual(['valid', null]);
+    expect(s.telegram_chat_id[0]).toBe('invalid');
+    expect(s.telegram_chat_id[1]).toContain('Telegram cannot deliver to this chat');
+
+    tg.failNext(1, 401, '{"ok":false,"error_code":401,"description":"Unauthorized"}');
+    await svc.drain();
+    s = await status();
+    expect(s.telegram_bot_token[0]).toBe('invalid');
+    expect(s.telegram_bot_token[1]).toContain('Telegram rejected the bot token');
+
+    await svc.drain(); // delivered again: both verified
+    expect(await status()).toEqual({ telegram_bot_token: ['valid', null], telegram_chat_id: ['valid', null] });
   });
 
   it('gives up after 5 attempts', async () => {

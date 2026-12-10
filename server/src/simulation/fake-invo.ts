@@ -32,6 +32,10 @@ export class FakeInvo {
   calls: { path: string; body: any }[] = [];
   refreshCalls = 0;
   failPaths = new Map<string, number>(); // path → HTTP status to return
+  /** what /app_requires_upgrade answers */
+  upgrade = { forceUpgrade: false, recommendUpgrade: false };
+  /** headers of the most recent request */
+  lastHeaders: Record<string, string> = {};
   private seq = 0;
 
   fetch = async (url: any, init?: any): Promise<Response> => {
@@ -39,6 +43,7 @@ export class FakeInvo {
     const path = u.pathname;
     const body = init?.body ? JSON.parse(init.body) : undefined;
     this.calls.push({ path, body });
+    this.lastHeaders = { ...(init?.headers ?? {}) };
     const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json' } });
     if (path === '/v1_0/auth/refresh_token') {
       this.refreshCalls++;
@@ -50,6 +55,7 @@ export class FakeInvo {
     const fail = this.failPaths.get(path);
     if (fail) return json({ error: 'boom' }, fail);
     switch (path) {
+      case '/v1_0/app_requires_upgrade': return json({ ...this.upgrade });
       case '/v1_0/posts/get_feed': {
         const { lastPostId, itemLimit } = body.params;
         const filter = body.filter.filter;
