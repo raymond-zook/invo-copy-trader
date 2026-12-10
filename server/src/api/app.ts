@@ -17,15 +17,22 @@ import { EventBus } from '../audit/events.js';
 import { dbHealthy, n } from '../db/pool.js';
 import { ethers } from 'ethers';
 import { logger } from '../lib/logger.js';
+import { AvatarCache } from './avatars.js';
+import { avatarUrlAllowed } from '../traders/profile.js';
 
-export interface ApiDeps { db: pg.Pool; env: Env }
+export interface ApiDeps {
+  db: pg.Pool; env: Env;
+  /** fetch used for trader photos (tests inject a fake) */
+  avatarFetch?: typeof fetch;
+}
 
 const uuid = z.string().uuid();
 const SETTINGS_KEYS = Object.keys(SettingsSchemas) as SettingsKey[];
 
-export async function buildApp({ db, env }: ApiDeps): Promise<{ app: FastifyInstance; broadcast: (msg: string) => void }> {
+export async function buildApp({ db, env, avatarFetch }: ApiDeps): Promise<{ app: FastifyInstance; broadcast: (msg: string) => void }> {
   const app = Fastify({ logger: false, trustProxy: true, bodyLimit: 256 * 1024 });
   const settings = new SettingsService(db);
+  const avatars = new AvatarCache(avatarFetch);
   const creds = new CredentialStore(db, parseMasterKey(env.MASTER_KEY));
   const views = new Views(db, env, creds);
   const events = new EventBus(db);
@@ -39,7 +46,7 @@ export async function buildApp({ db, env }: ApiDeps): Promise<{ app: FastifyInst
   // ── security headers on every API response ──
   app.addHook('onSend', async (_req, reply, payload) => {
     reply.header('X-Content-Type-Options', 'nosniff');
-    reply.header('Cache-Control', 'no-store');
+    if (!reply.hasHeader('Cache-Control')) reply.header('Cache-Control', 'no-store'); // trader photos set their own
     reply.header('Referrer-Policy', 'same-origin');
     return payload;
   });
@@ -148,6 +155,7 @@ export async function buildApp({ db, env }: ApiDeps): Promise<{ app: FastifyInst
     }[q.filter];
     const rows = (await db.query(
       `SELECT t.id, t.invo_user_id, t.username, t.primary_portfolio_id, t.stats, t.score, t.qualified, t.evaluation_status, t.last_evaluated_at,
+              t.avatar_color, left(md5(t.avatar_url), 12) AS avatar_v,
               f.source AS follow_source, f.status AS follow_status, f.copy_enabled, f.followed_at, f.invo_follow_status, f.invo_follow_error, f.settings_override,
               f.unfollow_policy, b.reason AS blacklist_reason,
               (SELECT COUNT(*) FROM positions p WHERE p.trader_id=t.id AND p.status IN ('opening','open','closing','needs_review')) AS open_copies,
@@ -156,10 +164,23 @@ export async function buildApp({ db, env }: ApiDeps): Promise<{ app: FastifyInst
         WHERE ${where} ORDER BY (f.status='active') DESC NULLS LAST, t.score DESC NULLS LAST LIMIT $1`, [q.limit])).rows;
     return rows.map(r => ({ ...r, score: n(r.score), open_copies: Number(r.open_copies), copy_pnl: n(r.copy_pnl) }));
   });
+  /**
+   * A trader's profile photo, fetched from Invo's image host by the API and cached (the dashboard only
+   * loads images from its own origin). The page asks for ?v=<hash of the photo URL>, so a changed photo
+   * gets a new address and the browser may keep each version.
+   */
+  app.get('/api/traders/:id/avatar', async (req, reply) => {
+    const { id } = z.object({ id: uuid }).parse(req.params);
+    const url = (await db.query(`SELECT avatar_url FROM traders WHERE id=$1`, [id])).rows[0]?.avatar_url;
+    if (!avatarUrlAllowed(url)) return reply.code(404).header('Cache-Control', 'private, max-age=300').send({ error: 'no photo' });
+    const img = await avatars.get(url).catch(() => null);
+    if (!img) return reply.code(404).header('Cache-Control', 'private, max-age=300').send({ error: 'photo unavailable' });
+    return reply.header('Content-Type', img.type).header('Cache-Control', 'private, max-age=604800, immutable').send(img.body);
+  });
   app.get('/api/traders/:id', async (req, reply) => {
     const { id } = z.object({ id: uuid }).parse(req.params);
     const t = (await db.query(
-      `SELECT t.*, f.source AS follow_source, f.status AS follow_status, f.copy_enabled, f.settings_override, f.followed_at, f.unfollowed_at,
+      `SELECT t.*, left(md5(t.avatar_url), 12) AS avatar_v, f.source AS follow_source, f.status AS follow_status, f.copy_enabled, f.settings_override, f.followed_at, f.unfollowed_at,
               f.unfollow_policy, f.invo_follow_status, f.invo_follow_error, f.copy_other_portfolios, b.reason AS blacklist_reason,
               (SELECT COALESCE(json_agg(json_build_object('id', fp.portfolio_id, 'title', fp.title) ORDER BY fp.followed_at), '[]'::json)
                  FROM followed_portfolios fp WHERE fp.trader_id=t.id AND fp.status='active') AS followed_portfolios

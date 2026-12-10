@@ -129,7 +129,7 @@ export class Views {
     const builderOn = !!this.env.HL_BUILDER_ADDRESS && st.execution.invoRecordPositions;
     const closeFeeRate = TAKER_FEE_RATE + (builderOn ? this.env.HL_BUILDER_FEE_TENTHS_BPS / 100_000 : 0);
     const rows = (await this.db.query(
-      `SELECT p.*, t.invo_user_id, t.username, sp.entry_price AS source_entry_price, sp.leverage AS source_leverage, sp.status AS source_status,
+      `SELECT p.*, t.invo_user_id, t.username, t.avatar_color, left(md5(t.avatar_url), 12) AS avatar_v, sp.entry_price AS source_entry_price, sp.leverage AS source_leverage, sp.status AS source_status,
               sp.base_id AS source_base_id, sp.base_short_id AS source_base_short_id, sp.last_size AS source_size, sp.closed_at AS source_closed_at,
               sp.portfolio_id
          FROM positions p JOIN traders t ON t.id=p.trader_id JOIN source_positions sp ON sp.id=p.source_position_id

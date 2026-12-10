@@ -5,6 +5,7 @@ import { Shell } from '@/components/shell';
 import { Badge, Button, Card, Empty, ErrorBox, Side, Stat, Status, Tabs, pnlTone, useAction, useConfirm, useToast } from '@/components/ui';
 import { useApi } from '@/lib/hooks';
 import { ago, api, duration, fmtNum, fmtUsd } from '@/lib/api';
+import { Avatar } from '@/components/avatar';
 
 const toneCls = (v: number | null | undefined) => (pnlTone(v) === 'up' ? 'text-up' : pnlTone(v) === 'down' ? 'text-down' : '');
 const signed = (v: number) => `${v > 0 ? '+' : ''}${fmtUsd(v)}`;
@@ -79,7 +80,7 @@ export default function Positions() {
                 <Link href={`/position/?id=${p.id}`} className="flex items-center gap-2 text-base font-semibold hover:text-accent"><Side direction={p.direction} />{p.coin}</Link>
                 <div className="flex flex-wrap justify-end gap-1"><Status s={p.status} />{p.management === 'manual_review' && <Badge color="amber">manual review</Badge>}<Badge>{p.mode}</Badge></div>
               </div>
-              <div className="mt-1 text-xs text-muted">copied from <Link className="text-accent" href={`/trader/?id=${p.trader_id}`}>{p.username ?? p.invo_user_id}</Link> · source <Status s={p.source_status} /></div>
+              <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted">copied from <Link className="inline-flex items-center gap-1.5 text-accent" href={`/trader/?id=${p.trader_id}`}><Avatar traderId={p.trader_id} name={p.username} v={p.avatar_v} color={p.avatar_color} size={18} />{p.username ?? p.invo_user_id}</Link> · source <Status s={p.source_status} /></div>
               <div className="num mt-3 grid grid-cols-2 gap-x-4 gap-y-1 text-xs sm:grid-cols-3">
                 <div><span className="text-muted">Size </span>{fmtNum(p.size)}</div>
                 <div><span className="text-muted">Lev </span>{fmtNum(p.leverage, 1)}x <span className="text-muted">(src {fmtNum(p.source_leverage, 1)}x)</span></div>

@@ -17,11 +17,13 @@ export class FakeInvo {
   honourUserFilter = false;
   /** Known users for search/get_user. When `identityUsers` is true (default), any unknown name or id
    *  resolves to a user whose id equals that name, so simple test ids like 'alice' keep working. */
-  users: { id: string; username: string; name?: string; verified?: boolean }[] = [];
+  users: { id: string; username: string; name?: string; verified?: boolean; ownerAvatarUrl?: string | null; ownerAvatarColor?: string }[] = [];
   identityUsers = true;
   /** The signed-in account and the users it follows on Invo (for the "import from Invo" feature). */
   me = { id: 'me-id', username: 'me' };
-  invoFollowing: { id: string; username: string; name?: string; verified?: boolean }[] = [];
+  invoFollowing: { id: string; username: string; name?: string; verified?: boolean; ownerAvatarUrl?: string | null; ownerAvatarColor?: string }[] = [];
+  /** profile photo fields put on each post's owner, by trader id */
+  profiles: Record<string, { ownerAvatarUrl: string | null; ownerAvatarColor: string }> = {};
   tradeStatus: Record<string, any> = {};
   /** baseShortId → portfolio id, as /dex/trade reports it (even when the post omits the portfolio) */
   tradePortfolio: Record<string, string> = {};
@@ -130,7 +132,7 @@ export class FakeInvo {
     /** portfolio id (default pf-<trader>); showPortfolio:false omits it from the post, like posts from a deleted portfolio */
     portfolio?: string; portfolioTitle?: string; showPortfolio?: boolean }) {
     const id = `post${++this.postSeq}`;
-    const owner = { id: u.trader ?? 'trader1', username: u.trader ?? 'trader1' };
+    const owner = { id: u.trader ?? 'trader1', username: u.trader ?? 'trader1', ...(this.profiles[u.trader ?? 'trader1'] ?? {}) };
     const pfId = u.portfolio ?? `pf-${owner.id}`;
     this.tradePortfolio[`src-${u.baseId}`] = pfId;
     // the trade also shows in its portfolio's trade list (first post of a trade creates it there)
@@ -175,7 +177,7 @@ export class FakeInvo {
    * nothing). Only investments/get_investments shows it.
    */
   invest(u: { trader?: string; portfolio?: string; portfolioTitle?: string; baseId: string; coin?: string; long?: boolean; lev?: number; entry?: number; size?: number; at?: Date }) {
-    const owner = { id: u.trader ?? 'trader1', username: u.trader ?? 'trader1' };
+    const owner = { id: u.trader ?? 'trader1', username: u.trader ?? 'trader1', ...(this.profiles[u.trader ?? 'trader1'] ?? {}) };
     const pfId = u.portfolio ?? `pf-${owner.id}`;
     const at = (u.at ?? new Date()).toISOString();
     const inv = {

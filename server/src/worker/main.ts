@@ -100,6 +100,17 @@ export async function startWorker(ctx: Ctx, opts: { listen?: boolean; loadCreden
   runner.start({ name: 'invo_app_version', interval: () => 3600, run: async () => { await checkInvoAppVersion(ctx); } });
   // when switched on: follow here the traders the Invo account follows (gated by its own interval)
   runner.start({ name: 'invo_import', interval: () => 60, run: async () => { await autoImportInvoFollows(ctx); } });
+  // profile photos of followed traders, every 6 hours (posts keep the posting traders' photos current)
+  runner.start({
+    name: 'trader_profiles', interval: () => 600,
+    run: async () => {
+      if (!ctx.invo) return;
+      const last = await ctx.state.get<string>('last_profile_refresh_at');
+      if (last && Date.now() - new Date(last).getTime() < 6 * 3600_000) return;
+      await new TraderService(ctx).refreshProfiles();
+      await ctx.state.set('last_profile_refresh_at', new Date().toISOString());
+    },
+  });
   runner.start({
     name: 'discovery', interval: () => 60,
     run: async () => {

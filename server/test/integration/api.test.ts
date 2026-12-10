@@ -25,6 +25,45 @@ async function withWorker<T>(p: Promise<T>): Promise<T> {
   const r = await p; done = true; await loop; return r;
 }
 
+describe('trader photos', () => {
+  const PHOTO = 'https://d112q0mhwynmtz.cloudfront.net/2026/12/9/a.png';
+  const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, 7)]);
+  it("are served by the API from Invo's image host, cached by the browser, and listed with a version", async () => {
+    const fetched: string[] = [];
+    const avatarFetch = (async (url: string) => { fetched.push(url); return new Response(new Uint8Array(PNG), { status: 200 }); }) as unknown as typeof fetch;
+    const { app: a2 } = await buildApp({ db: t.db, env: t.ctx.env, avatarFetch });
+    try {
+      t.invo.profiles.trader1 = { ownerAvatarUrl: PHOTO, ownerAvatarColor: '#5191B5' };
+      await follow(t);
+      const list = JSON.parse((await a2.inject({ method: 'GET', url: '/api/traders?filter=followed', headers: H() })).body);
+      expect(list[0]).toMatchObject({ avatar_color: null });
+      // the photo arrives with the trader's first post
+      await setupTrading(t); await baseline(t);
+      t.invo.post({ baseId: 'p1' }); await cycle(t);
+      const l2 = JSON.parse((await a2.inject({ method: 'GET', url: '/api/traders?filter=followed', headers: H() })).body);
+      expect(l2[0]).toMatchObject({ avatar_color: '#5191B5', avatar_v: expect.stringMatching(/^[0-9a-f]{12}$/) });
+      const id = l2[0].id;
+      const r = await a2.inject({ method: 'GET', url: `/api/traders/${id}/avatar?v=${l2[0].avatar_v}`, headers: H() });
+      expect(r.statusCode).toBe(200);
+      expect(r.headers['content-type']).toBe('image/png');
+      expect(r.headers['cache-control']).toBe('private, max-age=604800, immutable');
+      expect(r.headers['x-content-type-options']).toBe('nosniff');
+      expect(r.rawPayload).toEqual(PNG);
+      await a2.inject({ method: 'GET', url: `/api/traders/${id}/avatar?v=${l2[0].avatar_v}`, headers: H() });
+      expect(fetched).toEqual([PHOTO]); // fetched once
+      // other API responses stay uncached
+      expect((await a2.inject({ method: 'GET', url: '/api/traders?filter=followed', headers: H() })).headers['cache-control']).toBe('no-store');
+      // login required; no photo → 404; a URL on another host is never fetched
+      expect((await a2.inject({ method: 'GET', url: `/api/traders/${id}/avatar` })).statusCode).toBe(401);
+      await t.db.query(`UPDATE traders SET avatar_url='https://evil.example/x.png' WHERE id=$1`, [id]);
+      expect((await a2.inject({ method: 'GET', url: `/api/traders/${id}/avatar`, headers: H() })).statusCode).toBe(404);
+      await t.db.query(`UPDATE traders SET avatar_url=NULL WHERE id=$1`, [id]);
+      expect((await a2.inject({ method: 'GET', url: `/api/traders/${id}/avatar`, headers: H() })).statusCode).toBe(404);
+      expect(fetched).toEqual([PHOTO]);
+    } finally { await a2.close(); }
+  });
+});
+
 describe('API security', () => {
   it('rejects unauthenticated requests', async () => {
     const r = await app.inject({ method: 'GET', url: '/api/overview' });

@@ -18,6 +18,11 @@
   the public wallet address only.
 - **HTTP headers** (Caddy plus the API): HSTS, a CSP with `frame-ancestors 'none'`,
   `X-Frame-Options DENY`, `nosniff`, and `Referrer-Policy same-origin`.
+- **Trader photos**: the dashboard's CSP allows images from its own origin only, so traders' Invo profile
+  photos are fetched by the API (`/api/traders/:id/avatar`, login required) and cached in memory. It fetches
+  only https URLs on Invo's image hosts (CloudFront `d112q0mhwynmtz.cloudfront.net`, the `involio-images`
+  bucket), follows no redirects, caps each photo at 3 MB and serves only PNG, JPEG, GIF or WebP (checked by
+  their first bytes, so no SVG). The browser never contacts Invo's CDN.
 - **Input validation.** Every API body is parsed with zod. Settings are validated twice (UI and
   API), plus cross-field rules: live requires `liveConfirmed`, and min ≤ max.
 - **Privilege separation.** The API cannot trade; it can only enqueue commands for the worker.

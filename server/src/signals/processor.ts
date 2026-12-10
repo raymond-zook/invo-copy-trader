@@ -10,6 +10,7 @@ import { activePositions, closeOrReduce, computeExposure, mapPosition, markClose
 import { recordCloseOnInvo, recordOpenOnInvo, recordUpdateOnInvo } from '../positions/invo-record.js';
 import { TraderOverride, type AllSettings } from '../settings/schema.js';
 import { resolveTraderLimits, type TraderLimits } from '../risk/trader-limits.js';
+import { profileOf, saveProfile } from '../traders/profile.js';
 import type { AccountState, AssetMeta, TradingMode } from '../exchange/types.js';
 import { errMsg, fmtNum, traderLabel } from '../lib/util.js';
 
@@ -196,6 +197,8 @@ export class SignalProcessor {
       `INSERT INTO traders(invo_user_id, username) VALUES ($1,$2)
        ON CONFLICT (invo_user_id) DO UPDATE SET username=COALESCE(traders.username, EXCLUDED.username) RETURNING id, username`,
       [invoUserId, username]);
+    // the post carries the trader's current profile photo (stored only when it changed)
+    await saveProfile(this.ctx.db, invoUserId, profileOf(raw?.update?.owner ?? raw?.owner)).catch(() => false);
     return r.rows[0];
   }
 

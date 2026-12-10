@@ -6,6 +6,7 @@ import { Badge, Button, Card, Empty, ErrorBox, Status, Tabs, pnlTone, useAction,
 import { UnfollowDialog } from '@/components/trader-actions';
 import { TraderSearch } from '@/components/trader-search';
 import { ImportFromInvo } from '@/components/import-invo';
+import { Avatar } from '@/components/avatar';
 import { useApi } from '@/lib/hooks';
 import { ago, api, fmtNum, fmtPct, fmtUsd } from '@/lib/api';
 
@@ -68,9 +69,12 @@ export default function Traders() {
           return (
             <div key={t.id} className="rounded-xl border border-line bg-panel p-4">
               <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <Link href={`/trader/?id=${t.id}`} className="font-semibold hover:text-accent">{t.username ?? 'unknown'}</Link>
-                  <div className="truncate text-[11px] text-muted">{t.invo_user_id}</div>
+                <div className="flex min-w-0 items-center gap-3">
+                  <Link href={`/trader/?id=${t.id}`} className="shrink-0"><Avatar traderId={t.id} name={t.username} v={t.avatar_v} color={t.avatar_color} size={40} /></Link>
+                  <div className="min-w-0">
+                    <Link href={`/trader/?id=${t.id}`} className="font-semibold hover:text-accent">{t.username ?? 'unknown'}</Link>
+                    <div className="truncate text-[11px] text-muted">{t.invo_user_id}</div>
+                  </div>
                 </div>
                 <div className="flex flex-wrap justify-end gap-1">
                   {followed && <Badge color={t.follow_source === 'auto' ? 'amber' : t.follow_source === 'invo' ? 'green' : 'blue'}>{t.follow_source === 'auto' ? 'auto-followed' : t.follow_source === 'invo' ? 'from Invo' : 'manual'}</Badge>}

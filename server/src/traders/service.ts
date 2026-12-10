@@ -5,6 +5,7 @@ import { normalizeStats, qualify } from '../discovery/qualify.js';
 import type { InvoUserSummary } from '../invo/client.js';
 import { activePositions } from '../positions/manager.js';
 import { SignalProcessor } from '../signals/processor.js';
+import { profileOf, saveProfile } from './profile.js';
 
 export type UnfollowPolicy = 'manage_until_close' | 'close_immediately' | 'manual_review';
 
@@ -96,6 +97,15 @@ export class TraderService {
    * can be imported. Read-only on Invo.
    */
   async invoFollowing() {
+    const { me, users } = await this.invoFollowingUsers();
+    for (const u of users) await saveProfile(this.ctx.db, u.id, profileOf(u)); // photos of traders already known here
+    const traders = await this.annotate(users);
+    traders.sort((a, b) => Number(a.following) - Number(b.following) || a.username.localeCompare(b.username));
+    return { account: { invoUserId: me.id, username: me.username }, traders };
+  }
+
+  /** Everyone the connected Invo account follows (raw Invo user objects). */
+  private async invoFollowingUsers() {
     if (!this.ctx.invo) throw new Error('Invo credentials not configured (Settings → Connections)');
     const me = await this.ctx.invo.getCurrentUser();
     if (!me?.id) throw new Error('could not read your Invo account');
@@ -105,15 +115,34 @@ export class TraderService {
       for (const u of batch) if (u?.id && !seen.has(u.id)) seen.set(u.id, u);
       if (batch.length < size) break;
     }
-    const traders = await this.annotate([...seen.values()]);
-    traders.sort((a, b) => Number(a.following) - Number(b.following) || a.username.localeCompare(b.username));
-    return { account: { invoUserId: me.id, username: me.username }, traders };
+    return { me, users: [...seen.values()] };
+  }
+
+  /**
+   * Refresh the profile photos of the traders you follow: one paged read of your Invo follows covers
+   * most of them; any followed here but not on Invo are looked up one by one (at most `max`).
+   */
+  async refreshProfiles(max = 30) {
+    const followed = (await this.ctx.db.query(
+      `SELECT t.invo_user_id FROM traders t JOIN followed_traders f ON f.trader_id=t.id WHERE f.status='active'`)).rows.map(r => r.invo_user_id as string);
+    let updated = 0;
+    const seen = new Set<string>();
+    if (this.ctx.invo) {
+      const { users } = await this.invoFollowingUsers();
+      for (const u of users) { seen.add(u.id); if (await saveProfile(this.ctx.db, u.id, profileOf(u))) updated++; }
+      for (const id of followed.filter(x => !seen.has(x)).slice(0, max)) {
+        const u = await this.ctx.invo.getUser({ userId: id }).catch(() => null);
+        if (u && await saveProfile(this.ctx.db, id, profileOf(u))) updated++;
+      }
+    }
+    return { followed: followed.length, updated };
   }
 
   private async annotate(users: InvoUserSummary[]) {
     const ids = users.map(u => u.id);
     const local = ids.length ? (await this.ctx.db.query(
-      `SELECT t.id AS trader_id, t.invo_user_id, f.status AS follow_status, (b.trader_id IS NOT NULL) AS blacklisted
+      `SELECT t.id AS trader_id, t.invo_user_id, f.status AS follow_status, (b.trader_id IS NOT NULL) AS blacklisted,
+              left(md5(t.avatar_url), 12) AS avatar_v
        FROM traders t LEFT JOIN followed_traders f ON f.trader_id=t.id LEFT JOIN blacklisted_traders b ON b.trader_id=t.id
        WHERE t.invo_user_id = ANY($1)`, [ids])).rows : [];
     const byId = new Map(local.map((r: any) => [r.invo_user_id, r]));
@@ -121,7 +150,7 @@ export class TraderService {
       const l: any = byId.get(u.id);
       return {
         invoUserId: u.id, username: u.username, name: u.name ?? null, verified: !!u.verified, isPrivate: !!u.isPrivate,
-        avatarColor: u.ownerAvatarColor ?? null,
+        avatarColor: u.ownerAvatarColor ?? null, avatarV: l?.avatar_v ?? null,
         traderId: l?.trader_id ?? null, following: l?.follow_status === 'active',
         unfollowedBefore: l?.follow_status === 'unfollowed', blacklisted: !!l?.blacklisted,
       };
@@ -164,9 +193,11 @@ export class TraderService {
     await this.ctx.events.audit(actor, 'trader.follow', invoUserId, { source, invoStatus });
     try { await this.refreshStats(invoUserId); } catch { /* stats are best-effort */ }
     let username: string | null = (await this.ctx.db.query(`SELECT username FROM traders WHERE id=$1`, [t.id])).rows[0]?.username ?? null;
-    if (!username && this.ctx.invo) {
+    if (this.ctx.invo) {
+      // their name (when not known yet) and profile photo
       const u = await this.ctx.invo.getUser({ userId: invoUserId }).catch(() => null);
-      if (u?.username) { username = u.username; await this.upsertTrader(invoUserId, u.username); }
+      if (u) await saveProfile(this.ctx.db, invoUserId, profileOf(u));
+      if (!username && u?.username) { username = u.username; await this.upsertTrader(invoUserId, u.username); }
     }
     // notify only now, so the alert shows the username rather than the raw id
     await this.ctx.events.notify('trader_followed',

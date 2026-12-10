@@ -7,6 +7,7 @@ import { Badge, Button, Card, Empty, ErrorBox, Field, KV, Side, Stat, Status, in
 import { UnfollowDialog } from '@/components/trader-actions';
 import { useApi } from '@/lib/hooks';
 import { PortfolioChoice } from '@/components/portfolio-choice';
+import { Avatar } from '@/components/avatar';
 import { api, duration, fmtNum, fmtPct, fmtTime, fmtUsd } from '@/lib/api';
 
 function Overrides({ trader, onSaved, toast }: { trader: any; onSaved: () => void; toast: (m: string, k?: 'ok' | 'err') => void }) {
@@ -64,13 +65,17 @@ function TraderDetail() {
         <>
           <Card>
             <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-4">
+              <Avatar traderId={t.id} name={t.username} v={t.avatar_v} color={t.avatar_color} size={64} />
               <div>
+                <div className="text-base font-semibold">{t.username ?? 'unknown'}</div>
                 <div className="text-xs text-muted">Invo user ID</div><div className="num text-sm break-all">{t.invo_user_id}</div>
                 <div className="mt-2 flex flex-wrap gap-1">
                   {followed ? <Badge color={t.follow_source === 'auto' ? 'amber' : t.follow_source === 'invo' ? 'green' : 'blue'}>{t.follow_source === 'auto' ? 'auto-followed' : t.follow_source === 'invo' ? 'imported from your Invo follows' : 'manually followed'}</Badge> : <Badge>not followed</Badge>}
                   {t.blacklist_reason != null && <Badge color="red">blacklisted{t.blacklist_reason ? `: ${t.blacklist_reason}` : ''}</Badge>}
                   {t.qualified === true && <Badge color="green">meets criteria</Badge>}{t.qualified === false && <Badge>does not meet criteria</Badge>}
                 </div>
+              </div>
               </div>
               <div className="flex flex-wrap gap-2">
                 <Button busy={busy === 'refresh'} onClick={() => run('refresh', () => api('/traders/lookup', { method: 'POST', body: { invoUserId: t.invo_user_id } }), 'Stats refreshed').then(reload)}>Refresh stats</Button>
