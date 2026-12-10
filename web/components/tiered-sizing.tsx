@@ -5,6 +5,9 @@ import { Badge, Button, Card, inputCls } from '@/components/ui';
 
 const KEYS = ['tierOpenPositions', 'tierWinRatePct', 'tierHighPct', 'tierLowPct', 'tierBusyPct', 'tierBusyLowPct'] as const;
 type Key = typeof KEYS[number];
+/** what each row's percentages are taken of: account_value (whole balance) or free_cash (what's left) */
+const BASE_KEYS = ['tierBase', 'tierBusyBase'] as const;
+type BaseKey = typeof BASE_KEYS[number];
 /** mirrors server/src/settings/schema.ts */
 const LIMITS: Record<Key, { min: number; max: number; int?: boolean; minExclusive?: boolean }> = {
   tierOpenPositions: { min: 1, max: 200, int: true },
@@ -32,11 +35,13 @@ function check(k: Key, v: string): string | null {
  */
 export function TieredSizing({ trading, reload, toast }: { trading: any; reload: () => void; toast: (m: string, k?: 'ok' | 'err') => void }) {
   const load = () => Object.fromEntries(KEYS.map(k => [k, String(trading[k] ?? '')])) as Record<Key, string>;
+  const loadBases = () => Object.fromEntries(BASE_KEYS.map(k => [k, String(trading[k] ?? '')])) as Record<BaseKey, string>;
   const [v, setV] = useState<Record<Key, string>>(load);
+  const [b, setB] = useState<Record<BaseKey, string>>(loadBases);
   const [busy, setBusy] = useState<string | null>(null);
-  useEffect(() => setV(load()), [trading]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setV(load()); setB(loadBases()); }, [trading]); // eslint-disable-line react-hooks/exhaustive-deps
   const errors = Object.fromEntries(KEYS.map(k => [k, check(k, v[k])])) as Record<Key, string | null>;
-  const dirty = KEYS.some(k => v[k] !== String(trading[k] ?? ''));
+  const dirty = KEYS.some(k => v[k] !== String(trading[k] ?? '')) || BASE_KEYS.some(k => b[k] !== String(trading[k] ?? ''));
   const active = trading.sizingMode === 'tiered';
 
   const put = async (key: string, body: any, done: string) => {
@@ -45,8 +50,14 @@ export function TieredSizing({ trading, reload, toast }: { trading: any; reload:
   };
   const save = () => {
     if (KEYS.some(k => errors[k])) { toast('Fix the highlighted numbers', 'err'); return; }
-    return put('save', Object.fromEntries(KEYS.map(k => [k, Number(v[k])])), 'Tiered sizing saved');
+    return put('save', { ...Object.fromEntries(KEYS.map(k => [k, Number(v[k])])), ...b }, 'Tiered sizing saved');
   };
+  const baseSelect = (k: BaseKey) => (
+    <select aria-label={k} className={`${inputCls} mt-1`} value={b[k]} onChange={e => setB({ ...b, [k]: e.target.value })}>
+      <option value="account_value">of whole balance</option>
+      <option value="free_cash">of what&rsquo;s left</option>
+    </select>
+  );
 
   const n = Number(v.tierOpenPositions) || 0;
   const thr = v.tierWinRatePct || '?';
@@ -61,7 +72,7 @@ export function TieredSizing({ trading, reload, toast }: { trading: any; reload:
   );
 
   return (
-    <Card title="Tiered sizing (% of free cash)" action={<Button variant="primary" disabled={!dirty} busy={busy === 'save'} onClick={save}>Save</Button>}>
+    <Card title="Tiered sizing" action={<Button variant="primary" disabled={!dirty} busy={busy === 'save'} onClick={save}>Save</Button>}>
       <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
         {active
           ? <><Badge color="green">Active</Badge><span className="text-muted">New positions are sized with these numbers.</span></>
@@ -87,17 +98,17 @@ export function TieredSizing({ trading, reload, toast }: { trading: any; reload:
         <div />
         <div className="font-medium">Win rate {thr}% or more</div>
         <div className="font-medium">Below {thr}% or unknown</div>
-        <div className="pt-2 text-muted">Fewer than {n || '?'} open</div>
+        <div className="pt-2 text-muted">Fewer than {n || '?'} open{baseSelect('tierBase')}</div>
         {cell('tierHighPct')}
         {cell('tierLowPct')}
-        <div className="pt-2 text-muted">{n || '?'} or more open</div>
+        <div className="pt-2 text-muted">{n || '?'} or more open{baseSelect('tierBusyBase')}</div>
         {cell('tierBusyPct')}
         {cell('tierBusyLowPct')}
       </div>
       <p className="mt-3 text-xs text-muted">
-        Each new position&rsquo;s size (its value, before leverage) is this percentage of your free cash at that moment: your
-        account value minus the value of your open positions, so each trade takes a share of what is left. &ldquo;Open&rdquo;
-        counts the copies you hold when the trade arrives. The win rate is the
+        Each new position&rsquo;s size (its value, before leverage) is the percentage in its row and column, taken of your whole
+        balance (your account value) or of what&rsquo;s left (your account value minus the value of your open positions), as
+        chosen for that row. &ldquo;Open&rdquo; counts the copies you hold when the trade arrives. The win rate is the
         trader&rsquo;s Invo win rate shown on their page; traders with no closed trades count as below the threshold. Max
         position size, the risk limits and the minimum trade size still apply. Adds to an open position keep following the
         trader as before.

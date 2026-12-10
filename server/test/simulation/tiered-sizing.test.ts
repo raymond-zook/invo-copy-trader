@@ -15,7 +15,8 @@ async function last() {
   const get = (k: string) => steps.find(x => x.step === k);
   return {
     decision: d?.decision as string, reasons: d?.reasons as string[], mode: get('mode')?.value,
-    pct: get('notional = free_cash × tier%/100')?.note as string | undefined, freeCash: get('free_cash = equity − open_position_value')?.value as number | undefined,
+    pct: get('notional = base × tier%/100')?.note as string | undefined, freeCash: get('free_cash = equity − open_position_value')?.value as number | undefined,
+    base: get('base') as { value: number; note: string } | undefined,
     fit: get('fit_to_trader_limit'), deviations: (d?.deviations ?? []) as string[],
     open: get('open_positions')?.value as number | undefined, winRate: get('trader_win_rate'), notional: d?.sizing?.notional as number | undefined,
   };
@@ -35,7 +36,8 @@ beforeEach(async () => {
   t = await makeTestEnv();
   await follow(t, 'strong');
   await follow(t, 'weak');
-  // the tiered defaults: 20% / 10% below 4 open copies, 25% / 10% from 4 open, win-rate threshold 85%
+  // the tiered defaults: 20% / 10% of the whole balance below 4 open copies, 25% / 10% of what is left from 4 open,
+  // win-rate threshold 85%
   await setupTrading(t, {
     trading: { sizingMode: 'tiered', maxPositionUsd: 2000, sizeOverCapPolicy: 'reject' },
     risk: { maxExposurePerTraderUsd: 2000, maxExposurePerAssetUsd: 2000 },
@@ -47,27 +49,36 @@ beforeEach(async () => {
 afterEach(async () => { await t.close(); });
 
 describe('tiered sizing through the signal pipeline', () => {
-  it('20% / 10% of free cash for the first 4 open copies, then 25% / 10% of what is left', async () => {
+  it('20% / 10% of the whole balance while fewer than 4 copies are open, then 25% / 10% of what is left', async () => {
     const a = await open('strong', 'SOL');
-    expect(a).toMatchObject({ decision: 'accept', mode: 'tiered', pct: '20%', open: 0, freeCash: 1000 });
+    expect(a).toMatchObject({ decision: 'accept', mode: 'tiered', pct: '20%', open: 0, base: { value: 1000, note: 'whole balance (account value)' } });
     expect(a.notional).toBeCloseTo(198.8, 6); // $200 floored to SOL's 0.01 lot at $140
     expect(await paperSzi(t, 'SOL')).toBeCloseTo(1.42, 6);
 
     const b = await open('weak', 'ETH');
     expect(b).toMatchObject({ decision: 'accept', pct: '10%', open: 1 });
-    // free cash = account value minus the value of the open positions ($198.80), not the whole balance
-    expect(b.freeCash!).toBeCloseTo(1000 - 198.8 - 198.8 * 0.000485, 2); // less the first trade's fee (taker + builder)
-    expect(b.notional!).toBeCloseTo(b.freeCash! * 0.1, 0);
+    // still the whole balance (account value, less the first trade's fee), not what is left
+    expect(b.base!.value).toBeCloseTo(1000 - 198.8 * 0.000485, 2);
+    expect(b.notional!).toBeLessThanOrEqual(b.base!.value * 0.1);
+    expect(b.notional!).toBeGreaterThan(b.base!.value * 0.1 - 0.35); // ETH's 0.0001 lot at $3500
 
-    expect(await open('strong', 'BTC')).toMatchObject({ decision: 'accept', pct: '20%', open: 2 });
+    const c = await open('strong', 'BTC');
+    expect(c).toMatchObject({ decision: 'accept', pct: '20%', open: 2 });
+    expect(c.notional!).toBeGreaterThan(198.9); // ~20% of ~$999.8, floored to BTC's $1 lot
     expect(await open('weak', 'DOGE')).toMatchObject({ decision: 'accept', pct: '10%', open: 3 });
-    const e = await open('strong', 'SOL'); // 4 copies open now: the busy tier
+
+    const e = await open('strong', 'SOL'); // 4 copies open now: the busy row, of what is left
     expect(e).toMatchObject({ decision: 'accept', pct: '25%', open: 4 });
+    expect(e.base!.note).toBe('what is left (account value − open positions)');
+    expect(e.base!.value).toBeCloseTo(e.freeCash!, 9);
+    expect(e.freeCash!).toBeGreaterThan(400); // ~$1000 less ~$597 of positions
+    expect(e.freeCash!).toBeLessThan(405);
     expect(e.winRate).toMatchObject({ value: 90, note: 'at or above 85%' });
     expect(e.notional!).toBeLessThanOrEqual(e.freeCash! * 0.25); // rounded down to SOL's 0.01 lot ($1.40)
     expect(e.notional!).toBeGreaterThan(e.freeCash! * 0.25 - 1.4);
-    expect(e.freeCash!).toBeLessThan(560); // what is left after ~$450 of positions
-    expect(await open('weak', 'ETH')).toMatchObject({ decision: 'accept', pct: '10%', open: 5 });
+    const f = await open('weak', 'ETH');
+    expect(f).toMatchObject({ decision: 'accept', pct: '10%', open: 5 });
+    expect(f.base!.note).toBe('what is left (account value − open positions)');
   });
 
   it('a trader exactly at the threshold gets the higher tier; one with no closed trades gets the lower', async () => {

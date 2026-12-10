@@ -42,7 +42,7 @@ describe('settings validation', () => {
   });
   it('tiered sizing is the default, with 20 / 10 / 25 / 10 % of free cash, 4 open, 85% win rate', () => {
     const d = defaultSettings();
-    expect(d.trading).toMatchObject({ sizingMode: 'tiered', tierOpenPositions: 4, tierWinRatePct: 85, tierHighPct: 20, tierLowPct: 10, tierBusyPct: 25, tierBusyLowPct: 10 });
+    expect(d.trading).toMatchObject({ sizingMode: 'tiered', tierOpenPositions: 4, tierWinRatePct: 85, tierHighPct: 20, tierLowPct: 10, tierBusyPct: 25, tierBusyLowPct: 10, tierBase: 'account_value', tierBusyBase: 'free_cash' });
   });
   it('a trade past the per-trader limit is shrunk to fit by default', () => {
     expect(defaultSettings().risk.traderLimitPolicy).toBe('cap');
@@ -53,6 +53,8 @@ describe('settings validation', () => {
     expect(TradingSettings.safeParse({ tierWinRatePct: 120 }).success).toBe(false);
     expect(TradingSettings.safeParse({ tierOpenPositions: 2.5 }).success).toBe(false);
     expect(TradingSettings.safeParse({ tierOpenPositions: 6, tierWinRatePct: 0, tierBusyLowPct: 100 }).success).toBe(true);
+    expect(TradingSettings.safeParse({ tierBase: 'free_cash', tierBusyBase: 'account_value' }).success).toBe(true);
+    expect(TradingSettings.safeParse({ tierBase: 'equity' }).success).toBe(false);
     expect(TraderOverride.safeParse({ sizingMode: 'tiered' }).success).toBe(true);
   });
   it('cross-field rules', () => {

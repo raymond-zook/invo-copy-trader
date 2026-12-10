@@ -25,7 +25,12 @@ export interface TierParams {
   lowPct: number;
   busyPct: number;
   busyLowPct: number;
+  /** what the percentages of each row are taken of: the whole account value, or what is left of it */
+  base: TierBase;
+  busyBase: TierBase;
 }
+
+export type TierBase = 'account_value' | 'free_cash';
 
 /** Account and trader facts the tiered mode needs. */
 export interface TierContext {
@@ -90,17 +95,25 @@ export function sizeNewPosition(p: SizingParams, src: SourceSizeInfo, equity: nu
       break;
     }
     case 'tiered': {
-      if (!p.tiers || !tier) return { ok: false, reason: 'tiered sizing needs the free cash, open positions and trader win rate', steps };
+      if (!p.tiers || !tier) return { ok: false, reason: 'tiered sizing needs the account value, open positions and trader win rate', steps };
       const freeCash = Math.max(0, tier.equity - tier.openValue);
-      steps.push({ step: 'equity', value: tier.equity }, { step: 'open_position_value', value: tier.openValue });
-      if (!(freeCash > 0)) return { ok: false, reason: `no free cash left: open positions ($${tier.openValue.toFixed(2)}) already use the whole account value ($${tier.equity.toFixed(2)})`, steps };
       const { pct, busy, strong } = pickTier(p.tiers, tier);
-      notional = (freeCash * pct) / 100;
+      const baseKind = busy ? p.tiers.busyBase : p.tiers.base;
       steps.push(
+        { step: 'equity', value: tier.equity }, { step: 'open_position_value', value: tier.openValue },
         { step: 'free_cash = equity − open_position_value', value: freeCash },
         { step: 'open_positions', value: tier.openPositions, note: busy ? `${p.tiers.openPositions} or more open` : `fewer than ${p.tiers.openPositions} open` },
         { step: 'trader_win_rate', value: tier.winRate, note: tier.winRate === null ? `unknown: counts as below ${p.tiers.winRatePct}%` : strong ? `at or above ${p.tiers.winRatePct}%` : `below ${p.tiers.winRatePct}%` },
-        { step: 'notional = free_cash × tier%/100', value: notional, note: `${pct}%` },
+      );
+      if (baseKind === 'free_cash' && !(freeCash > 0)) {
+        return { ok: false, reason: `no free cash left: open positions ($${tier.openValue.toFixed(2)}) already use the whole account value ($${tier.equity.toFixed(2)})`, steps };
+      }
+      if (baseKind === 'account_value' && !(tier.equity > 0)) return { ok: false, reason: 'account value unavailable or zero', steps };
+      const base = baseKind === 'free_cash' ? freeCash : tier.equity;
+      notional = (base * pct) / 100;
+      steps.push(
+        { step: 'base', value: base, note: baseKind === 'free_cash' ? 'what is left (account value − open positions)' : 'whole balance (account value)' },
+        { step: 'notional = base × tier%/100', value: notional, note: `${pct}%` },
       );
       break;
     }

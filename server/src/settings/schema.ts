@@ -22,9 +22,9 @@ export const TradingSettings = z.object({
   /** proportional: our notional/equity = source notional/source equity × proportionalPct/100 (requires both) */
   proportionalPct: z.number().positive().max(1000).default(100),
   /**
-   * tiered: notional = free cash × a percentage picked by how many copies are already open and the
-   * trader's Invo win rate (unknown win rate counts as below the threshold). Free cash = account value
-   * minus the value of the open positions (what is not already deployed):
+   * tiered: notional = a base × a percentage picked by how many copies are already open and the
+   * trader's Invo win rate (unknown win rate counts as below the threshold). The base of each row is
+   * the whole account value, or what is left of it after the value of the open positions:
    *   fewer than tierOpenPositions open → tierHighPct (win rate ≥ tierWinRatePct) or tierLowPct
    *   tierOpenPositions or more open    → tierBusyPct (win rate ≥ tierWinRatePct) or tierBusyLowPct
    */
@@ -34,6 +34,10 @@ export const TradingSettings = z.object({
   tierLowPct: z.number().positive().max(100).default(10),
   tierBusyPct: z.number().positive().max(100).default(25),
   tierBusyLowPct: z.number().positive().max(100).default(10),
+  /** base for the "fewer than tierOpenPositions open" row: account_value = the whole balance, free_cash = what is left */
+  tierBase: z.enum(['account_value', 'free_cash']).default('account_value'),
+  /** base for the "tierOpenPositions or more open" row */
+  tierBusyBase: z.enum(['account_value', 'free_cash']).default('free_cash'),
   maxPositionUsd: z.number().positive().default(250),
   /** computed size above maxPositionUsd: reject the trade, or cap it (logged deviation) */
   sizeOverCapPolicy: z.enum(['reject', 'cap']).default('reject'),

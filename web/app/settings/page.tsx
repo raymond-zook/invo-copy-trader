@@ -18,7 +18,7 @@ const SPECS: Record<string, { title: string; fields: F[] }> = {
   trading: {
     title: 'Trading & copy sizing',
     fields: [
-      { k: 'sizingMode', label: 'Copy sizing mode', type: 'select', options: [['tiered', 'Tiered % of free cash (see card above)'], ['fixed_usd', 'Fixed USD per position'], ['pct_account', '% of account equity'], ['multiplier', 'Multiplier of source size'], ['proportional', 'Proportional to source equity allocation']], hint: 'Multiplier and proportional need source data; when Invo does not provide it the trade is rejected, never guessed.' },
+      { k: 'sizingMode', label: 'Copy sizing mode', type: 'select', options: [['tiered', 'Tiered by open positions and win rate (see card above)'], ['fixed_usd', 'Fixed USD per position'], ['pct_account', '% of account equity'], ['multiplier', 'Multiplier of source size'], ['proportional', 'Proportional to source equity allocation']], hint: 'Multiplier and proportional need source data; when Invo does not provide it the trade is rejected, never guessed.' },
       { k: 'fixedUsd', label: 'Fixed USD notional', type: 'number', min: 0.01, hint: 'Notional (size × price), not margin.' },
       { k: 'pctAccount', label: '% of account equity (notional)', type: 'number', min: 0.01, max: 1000 },
       { k: 'multiplier', label: 'Size multiplier', type: 'number', min: 0.0001, max: 1000 },

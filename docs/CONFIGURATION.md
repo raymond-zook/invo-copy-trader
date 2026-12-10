@@ -31,11 +31,12 @@ There are two layers of configuration:
 | Setting | Default | Meaning |
 |---|---|---|
 | `mode` | paper | `live` requires `liveConfirmed=true`, set only through the typed confirmation dialog. |
-| `sizingMode` | tiered | `tiered`: a percentage of **free cash** as notional, chosen by open copies and the trader's win rate (below). `fixed_usd`: notional of `fixedUsd`. `pct_account`: `pctAccount`% of equity as notional. `multiplier`: source size × `multiplier` (needs the source size). `proportional`: the same fraction of equity as the trader (needs source equity, **which Invo does not expose, so these trades are rejected**). |
+| `sizingMode` | tiered | `tiered`: a percentage of the whole balance or of what is left, as notional, chosen by open copies and the trader's win rate (below). `fixed_usd`: notional of `fixedUsd`. `pct_account`: `pctAccount`% of equity as notional. `multiplier`: source size × `multiplier` (needs the source size). `proportional`: the same fraction of equity as the trader (needs source equity, **which Invo does not expose, so these trades are rejected**). |
 | `fixedUsd` / `pctAccount` / `multiplier` / `proportionalPct` | 25 / 5 / 1 / 100 | Parameters for each mode. |
 | `tierOpenPositions` / `tierWinRatePct` | 4 / 85 | Tiered mode: the open-copy count from which the "busy" percentages apply, and the win-rate threshold (%). |
-| `tierHighPct` / `tierLowPct` | 20 / 10 | Tiered mode, fewer than `tierOpenPositions` copies open: % of free cash for a trader whose win rate is at or above `tierWinRatePct` / below it. |
-| `tierBusyPct` / `tierBusyLowPct` | 25 / 10 | Tiered mode, `tierOpenPositions` or more copies open: the same two cases. |
+| `tierHighPct` / `tierLowPct` | 20 / 10 | Tiered mode, fewer than `tierOpenPositions` copies open: % (of `tierBase`) for a trader whose win rate is at or above `tierWinRatePct` / below it. |
+| `tierBusyPct` / `tierBusyLowPct` | 25 / 10 | Tiered mode, `tierOpenPositions` or more copies open: the same two cases (of `tierBusyBase`). |
+| `tierBase` / `tierBusyBase` | account_value / free_cash | What each row's percentages are taken of: `account_value` = the whole balance (account value), `free_cash` = what is left (account value minus the value of the open positions). |
 | `maxPositionUsd` + `sizeOverCapPolicy` | 250, reject | Above the cap: reject, or cap (logged as a deviation). |
 | `maxOpenPositions` | 10 | |
 | `leverageMode` / `fixedLeverage` | copy / 3 | Copy the trader's leverage, or use a fixed one. |
@@ -46,11 +47,11 @@ There are two layers of configuration:
 | `copyIncreases` / `copyReductions` | true / true | When off, increases are skipped. With reductions off, a partial reduction is rejected (logged), but a **full close is always mirrored**. |
 | `paperInitialBalance` | 1000 | |
 
-Tiered sizing (Settings → Trading, "Tiered sizing" card): for each new copy, notional = free cash ×
-the tier percentage. Free cash is the account value minus the value (notional) of the open positions
-on the exchange, read when the trade arrives, so each trade takes a share of what is not yet deployed
-(with the defaults: 20%, 16%, 12.8%, 10.2% of the starting value for four strong traders, then 25%
-of what is left). "Open copies" are counted as for `maxOpenPositions` (including copies whose
+Tiered sizing (Settings → Trading, "Tiered sizing" card): for each new copy, notional = the row's base
+× the tier percentage. By default, while fewer than 4 copies are open the base is the whole balance
+(account value), and from 4 open it is what is left: the account value minus the value (notional) of
+the open positions on the exchange, read when the trade arrives. With $1,000 and traders at 85% or
+more that gives $200, $200, $200, $200, then 25% of what is left: $50, $37.50, and so on. "Open copies" are counted as for `maxOpenPositions` (including copies whose
 order is in flight). The win rate is the trader's Invo win rate shown on their page (refreshed with the
 trader's stats); a trader with no closed trades has no win rate and gets the lower column. Every
 choice is recorded in the trade's sizing steps. `maxPositionUsd`, the minimum trade size and the risk

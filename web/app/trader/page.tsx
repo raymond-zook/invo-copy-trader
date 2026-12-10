@@ -29,7 +29,7 @@ function Overrides({ trader, onSaved, toast }: { trader: any; onSaved: () => voi
       </label>
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Sizing mode"><select className={inputCls} value={o.sizingMode ?? ''} onChange={e => set('sizingMode', e.target.value, 'str')}>
-          <option value="">global default</option><option value="tiered">Tiered % of free cash (Settings numbers)</option><option value="fixed_usd">Fixed USD</option><option value="pct_account">% of account</option><option value="multiplier">Multiplier</option><option value="proportional">Proportional equity</option>
+          <option value="">global default</option><option value="tiered">Tiered (Settings numbers)</option><option value="fixed_usd">Fixed USD</option><option value="pct_account">% of account</option><option value="multiplier">Multiplier</option><option value="proportional">Proportional equity</option>
         </select></Field>
         {num('fixedUsd', 'Fixed USD notional')}
         {num('pctAccount', '% of account equity')}

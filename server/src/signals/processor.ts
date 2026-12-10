@@ -293,6 +293,7 @@ export class SignalProcessor {
       tiers: {
         openPositions: st.trading.tierOpenPositions, winRatePct: st.trading.tierWinRatePct, highPct: st.trading.tierHighPct,
         lowPct: st.trading.tierLowPct, busyPct: st.trading.tierBusyPct, busyLowPct: st.trading.tierBusyLowPct,
+        base: st.trading.tierBase, busyBase: st.trading.tierBusyBase,
       },
       maxPositionUsd: p.maxPositionUsd, sizeOverCapPolicy: st.trading.sizeOverCapPolicy, minTradeUsd: st.execution.minTradeUsd,
     };
