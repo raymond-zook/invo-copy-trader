@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { Shell } from '@/components/shell';
 import { Badge, Button, Card, Empty, ErrorBox, Side, Stat, Status, pnlTone, useAction, useConfirm, useToast } from '@/components/ui';
 import { useApi } from '@/lib/hooks';
+import { EquityChart } from '@/components/equity-chart';
 import { ago, api, fmtNum, fmtUsd } from '@/lib/api';
 
 function SyncRow({ label, s }: { label: string; s: any }) {
@@ -80,6 +81,8 @@ export default function Overview() {
             <Stat label="Followed traders" value={data.followedTraders} sub={<Link className="text-accent" href="/traders/">manage →</Link>} />
             <Stat label="Open positions" value={data.openPositions} sub={data.performance.winRate !== null ? `win rate ${data.performance.winRate.toFixed(0)}% of ${data.performance.closedPositions}` : 'no closed copies yet'} />
           </div>
+
+          <EquityChart />
 
           <div className="grid gap-4 lg:grid-cols-3">
             <Card title="Recent copy activity" className="lg:col-span-2" action={<Link href="/history/" className="text-xs text-accent">all →</Link>}>

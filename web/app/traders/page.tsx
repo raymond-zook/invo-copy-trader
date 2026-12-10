@@ -91,7 +91,7 @@ export default function Traders() {
                 <div><div className="text-muted">W/L</div>{fmtNum(wl(s), 2)}</div>
                 <div><div className="text-muted">Closed</div>{fmtNum(s.closedPositions, 0)}</div>
                 <div><div className="text-muted">Score</div>{fmtNum(t.score, 1)}</div>
-                <div><div className="text-muted">Copy P&L</div><span className={pnlTone(t.copy_pnl) === 'up' ? 'text-up' : pnlTone(t.copy_pnl) === 'down' ? 'text-down' : ''}>{fmtUsd(t.copy_pnl)}</span></div>
+                <div><div className="text-muted">Copy P&L</div><span className={pnlTone(t.copy_pnl) === 'up' ? 'text-up' : pnlTone(t.copy_pnl) === 'down' ? 'text-down' : ''}>{fmtUsd(t.copy_pnl)}</span>{t.copy_closed > 0 && <div className="text-muted" title="Closed copies that made money after fees">{t.copy_wins}/{t.copy_closed} won</div>}</div>
               </div>
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 {t.open_copies > 0 && <Badge color="blue">{t.open_copies} open</Badge>}

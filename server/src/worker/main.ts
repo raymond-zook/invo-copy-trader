@@ -16,6 +16,8 @@ import { checkUnpostedTrades } from '../signals/unposted.js';
 import { watchFollowedPortfolios } from '../signals/portfolio-watch.js';
 import { checkInvoAppVersion } from '../invo/app-version.js';
 import { autoImportInvoFollows } from '../traders/invo-import.js';
+import { refreshFollowedStats } from '../traders/stats-refresh.js';
+import { checkLiquidationDistance } from '../positions/liquidation-watch.js';
 import { DiscoveryService } from '../discovery/service.js';
 import { NotificationService } from '../notifications/telegram.js';
 import { TraderService } from '../traders/service.js';
@@ -71,6 +73,8 @@ export async function startWorker(ctx: Ctx, opts: { listen?: boolean; loadCreden
   runner.start({ name: 'order_recovery', interval: () => 30, run: () => recoverInflightOrders(ctx) });
   // paper mode: simulate Hyperliquid liquidations (prices checked every few seconds)
   runner.start({ name: 'paper_liquidation', interval: () => 3, run: () => checkPaperLiquidations(ctx) });
+  // Telegram warning when a copy's price nears its liquidation price (paper and live)
+  runner.start({ name: 'liquidation_watch', interval: () => 15, run: async () => { await checkLiquidationDistance(ctx); } });
   runner.start({
     name: 'reconcile', interval: async () => (await s()).execution.syncIntervalSec,
     run: async () => {
@@ -100,6 +104,8 @@ export async function startWorker(ctx: Ctx, opts: { listen?: boolean; loadCreden
   runner.start({ name: 'invo_app_version', interval: () => 3600, run: async () => { await checkInvoAppVersion(ctx); } });
   // when switched on: follow here the traders the Invo account follows (gated by its own interval)
   runner.start({ name: 'invo_import', interval: () => 60, run: async () => { await autoImportInvoFollows(ctx); } });
+  // followed traders' Invo stats (win rate etc.), refreshed daily, a few per run
+  runner.start({ name: 'trader_stats', interval: () => 300, run: async () => { await refreshFollowedStats(ctx); } });
   // profile photos of followed traders, every 6 hours (posts keep the posting traders' photos current)
   runner.start({
     name: 'trader_profiles', interval: () => 600,

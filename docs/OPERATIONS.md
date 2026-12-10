@@ -5,9 +5,17 @@
 - **Overview** shows:
   - mode (PAPER/LIVE) and trading state
   - equity, which is read from the exchange (or the paper ledger)
+  - a chart of the account value (recorded every minute) over the last day, week, month or all of it;
+    hover or use the arrow keys for values, or open it as a table
   - P&L
   - worker and API health
   - recent activity
+- **Trader pages** compare the trader's own result on each trade you copied with your copy's: how
+  often each made money, the trader's typical price move, and what a copy costs (fees plus worse
+  prices than the trader got). When most of a trader's moves are smaller than that cost, small wins
+  for them become losses for you, and the page says so.
+- **Positions** shows each open copy's distance to its liquidation price (red when within the warning
+  distance), and each closed copy's return on its margin.
 - **Start trading / Pause / Resume / Emergency stop** are on the Overview page.
 - Trading **never starts by itself**. After install, after a restore, or after any automatic
   pause, it waits for you.

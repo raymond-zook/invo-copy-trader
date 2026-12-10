@@ -232,11 +232,17 @@ describe('copy lifecycle (paper, full pipeline)', () => {
     await cycle(t);
     t.invo.post({ baseId: 'u2', coin: 'ETH', long: true, lev: 3, entry: 3500, at: new Date(Date.now() - 3600_000) }); // stale → rejected
     await cycle(t);
+    t.market.mids.SOL = 142;
     t.invo.post({ baseId: 'u1', coin: 'SOL', long: true, lev: 5, entry: 140, open: false, closing: 142 });
     await cycle(t);
     expect((await msgs('trade_copied'))[0]).toMatch(/^✅ Copied @trader1: open LONG SOL /);
     expect((await msgs('trade_rejected'))[0]).toMatch(/^⛔ Not copied: @trader1 LONG ETH — signal is \d+s old/);
-    expect((await msgs('position_closed'))[0]).toMatch(/^🏁 Closed your copy of @trader1: LONG SOL \(trader closed\) @ /);
+    const closed = (await msgs('position_closed'))[0];
+    expect(closed).toMatch(/^🏁 Closed your copy of @trader1: LONG SOL \(trader closed\) @ 142\.000 — return \+\d+\.\d\d% on its \$\d+\.\d\d margin \(net \+\$\d+\.\d\d after fees; price moved 1\.43% in its favour, 5x\)$/);
+    // the return is the copy's net result after all fees on the margin it put up
+    const p = (await t.db.query(`SELECT p.id, p.realized_pnl, p.fees, u.size_after, u.price FROM positions p JOIN position_updates u ON u.position_id=p.id AND u.kind='open' WHERE p.coin='SOL'`)).rows[0];
+    const net = Number(p.realized_pnl) - Number(p.fees), margin = (Number(p.size_after) * Number(p.price)) / 5;
+    expect(closed).toContain(`return +${((net / margin) * 100).toFixed(2)}% on its $${margin.toFixed(2)} margin (net +$${net.toFixed(2)} after fees;`);
   });
   it('paper: Invo\'s builder fee is charged only while reporting to Invo is on', async () => {
     t.invo.post({ baseId: 'f1' });

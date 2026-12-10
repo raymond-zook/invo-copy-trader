@@ -69,7 +69,8 @@ describe('simulated liquidation of paper copies', () => {
     const upd = (await t.db.query(`SELECT kind, size_after FROM position_updates WHERE position_id=$1 ORDER BY id`, [p.id])).rows.at(-1);
     expect(upd).toMatchObject({ kind: 'liquidation' });
     const [msg] = await notes();
-    expect(msg).toMatch(/^💥 LIQUIDATED \(paper\): your copy of @trader1: SHORT BTC 40x — price 101,300 reached the liquidation price 101,\d{3}(\.\d+)?\. Lost \$\d+\.\d\d of its \$\d+\.\d\d margin\.$/);
+    expect(msg).toMatch(/^💥 LIQUIDATED \(paper\): your copy of @trader1: SHORT BTC 40x — price 101,300 reached the liquidation price 101,\d{3}(\.\d+)?\. Lost \$\d+\.\d\d of its \$\d+\.\d\d margin; return −\d+\.\d\d% including all fees\.$/);
+    expect(msg).toContain(`; return −${Math.abs((net / margin) * 100).toFixed(2)}% including all fees.`); // the whole copy, opening fee included
 
     // checking again does nothing; the trader's later close finds nothing to close and sends no order
     expect(await checkPaperLiquidations(t.ctx)).toBe(0);

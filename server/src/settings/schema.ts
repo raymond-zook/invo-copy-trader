@@ -146,7 +146,7 @@ export const ExecutionSettings = z.object({
 
 export const NOTIFICATION_EVENTS = [
   'trader_followed', 'source_signal', 'trade_copied', 'trade_rejected', 'execution_failed',
-  'position_closed', 'daily_summary', 'loss_threshold', 'api_failure', 'auth_expired',
+  'position_closed', 'liquidation_warning', 'daily_summary', 'loss_threshold', 'api_failure', 'auth_expired',
   'worker_crash', 'emergency_stop', 'reconcile_mismatch', 'unposted_trade',
 ] as const;
 export type NotificationEvent = typeof NOTIFICATION_EVENTS[number];
@@ -157,6 +157,8 @@ export const NotificationSettings = z.object({
     Object.fromEntries(NOTIFICATION_EVENTS.map(e => [e, e !== 'source_signal'])) as Record<NotificationEvent, boolean>,
   ),
   dailySummaryHourUtc: z.number().int().min(0).max(23).default(20),
+  /** warn when a copy's price is within this % of its liquidation price (again, louder, within a third of it) */
+  liquidationWarningPct: z.number().min(0.5).max(50).default(3),
 }).strict();
 
 export const TraderOverride = z.object({

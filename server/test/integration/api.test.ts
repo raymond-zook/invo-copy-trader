@@ -25,6 +25,61 @@ async function withWorker<T>(p: Promise<T>): Promise<T> {
   const r = await p; done = true; await loop; return r;
 }
 
+describe('dashboard data', () => {
+  const get = async (url: string) => {
+    const r = await app.inject({ method: 'GET', url, headers: H() });
+    return { status: r.statusCode, body: JSON.parse(r.body) };
+  };
+  it('account value over time: the current mode only, per range, at most ~400 points', async () => {
+    // 50 hours of one-a-minute records (value = 1000 + minutes ago), plus a live record that must not show
+    await t.db.query(`INSERT INTO equity_snapshots(mode, equity, available, unrealized_pnl, created_at)
+                      SELECT 'paper', 1000 + i, 1000, 0, now() - make_interval(mins => i) FROM generate_series(0, 2999) i`);
+    await t.db.query(`INSERT INTO equity_snapshots(mode, equity, available, unrealized_pnl, created_at) VALUES ('live', 5, 5, 0, now())`);
+    const day = (await get('/api/equity?range=1d')).body;
+    expect(day).toMatchObject({ mode: 'paper', range: '1d', bucketSec: 240 });
+    expect(day.points.length).toBeGreaterThan(300);
+    expect(day.points.length).toBeLessThanOrEqual(401);
+    expect(day.points.every((p: any, i: number) => i === 0 || p.t > day.points[i - 1].t)).toBe(true);
+    expect(day.points[0].t).toBeGreaterThanOrEqual(Date.now() - 86400_000 - 60_000);
+    expect(day.points.at(-1).v).toBe(1000); // the newest record ends the line
+    expect(day.points.some((p: any) => p.v === 5)).toBe(false);
+    const all = (await get('/api/equity?range=all')).body;
+    expect(all.bucketSec).toBe(480);
+    expect(all.points.length).toBeLessThanOrEqual(401);
+    expect(all.points[0].v).toBeGreaterThan(2990); // starts at the first record
+    // a range longer than the history: the buckets fit the history there is (50 h → 8-minute buckets)
+    expect((await get('/api/equity')).body).toMatchObject({ range: '7d', bucketSec: 480 });
+    expect((await get('/api/equity?range=5y')).status).toBe(400);
+  });
+
+  it('closed copies show their return, open ones their distance to liquidation; traders compare', async () => {
+    await follow(t); await setupTrading(t); await baseline(t);
+    t.invo.post({ baseId: 'r1' }); // LONG SOL 5x at 140
+    await cycle(t);
+    const open = (await get('/api/positions')).body;
+    expect(open.liquidationWarningPct).toBe(3);
+    // the API prices positions with its own market feed (not the test's fake prices), so check the arithmetic
+    const o = open.items[0];
+    if (o.mark_price !== null) {
+      expect(o.liquidation.price).toBe(o.exchange.liquidationPx);
+      expect(o.liquidation.distancePct).toBeCloseTo(((o.mark_price - o.liquidation.price) / o.mark_price) * 100, 9);
+    } else expect(o.liquidation).toBeNull();
+    expect(open.items[0]).not.toHaveProperty('bought_value');
+    t.market.mids.SOL = 142;
+    t.invo.post({ baseId: 'r1', open: false, closing: 142 });
+    await cycle(t);
+    const p = (await get('/api/positions?status=closed')).body.items[0];
+    expect(p.result.returnPct).toBeCloseTo(((p.realized_pnl - p.fees) / p.result.margin) * 100, 9);
+    expect(p.result.movePct).toBeCloseTo((2 / 140) * 100, 9);
+    expect(p.liquidation).toBeNull();
+    const d = (await get(`/api/traders/${p.trader_id}`)).body;
+    expect(d.comparison).toMatchObject({ mode: 'paper', compared: 1, traderWins: 1, copyWins: 1 });
+    expect(d.comparison.trades[0].traderMovePct).toBeCloseTo((2 / 140) * 100, 9);
+    const list = (await get('/api/traders?filter=followed')).body;
+    expect(list[0]).toMatchObject({ copy_closed: 1, copy_wins: 1 });
+  });
+});
+
 describe('trader photos', () => {
   const PHOTO = 'https://d112q0mhwynmtz.cloudfront.net/2026/12/9/a.png';
   const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, 7)]);

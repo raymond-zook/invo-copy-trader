@@ -19,6 +19,7 @@ import { ethers } from 'ethers';
 import { logger } from '../lib/logger.js';
 import { AvatarCache } from './avatars.js';
 import { avatarUrlAllowed } from '../traders/profile.js';
+import { compareTrader } from '../traders/comparison.js';
 
 export interface ApiDeps {
   db: pg.Pool; env: Env;
@@ -114,6 +115,7 @@ export async function buildApp({ db, env, avatarFetch }: ApiDeps): Promise<{ app
 
   // ───────────── overview / health ─────────────
   app.get('/api/overview', async () => views.overview());
+  app.get('/api/equity', async req => views.equity(z.object({ range: z.enum(['1d', '7d', '30d', 'all']).default('7d') }).parse(req.query).range));
   app.get('/api/system/health', async () => views.health());
   app.get('/api/system/events', async req => {
     const q = z.object({ limit: z.coerce.number().int().min(1).max(500).default(100), severity: z.string().optional() }).parse(req.query);
@@ -159,10 +161,12 @@ export async function buildApp({ db, env, avatarFetch }: ApiDeps): Promise<{ app
               f.source AS follow_source, f.status AS follow_status, f.copy_enabled, f.followed_at, f.invo_follow_status, f.invo_follow_error, f.settings_override,
               f.unfollow_policy, b.reason AS blacklist_reason,
               (SELECT COUNT(*) FROM positions p WHERE p.trader_id=t.id AND p.status IN ('opening','open','closing','needs_review')) AS open_copies,
-              (SELECT COALESCE(SUM(p.realized_pnl - p.fees),0) FROM positions p WHERE p.trader_id=t.id) AS copy_pnl
+              (SELECT COALESCE(SUM(p.realized_pnl - p.fees),0) FROM positions p WHERE p.trader_id=t.id) AS copy_pnl,
+              (SELECT COUNT(*) FROM positions p WHERE p.trader_id=t.id AND p.status='closed') AS copy_closed,
+              (SELECT COUNT(*) FROM positions p WHERE p.trader_id=t.id AND p.status='closed' AND p.realized_pnl - p.fees > 0) AS copy_wins
          FROM traders t LEFT JOIN followed_traders f ON f.trader_id=t.id LEFT JOIN blacklisted_traders b ON b.trader_id=t.id
         WHERE ${where} ORDER BY (f.status='active') DESC NULLS LAST, t.score DESC NULLS LAST LIMIT $1`, [q.limit])).rows;
-    return rows.map(r => ({ ...r, score: n(r.score), open_copies: Number(r.open_copies), copy_pnl: n(r.copy_pnl) }));
+    return rows.map(r => ({ ...r, score: n(r.score), open_copies: Number(r.open_copies), copy_pnl: n(r.copy_pnl), copy_closed: Number(r.copy_closed), copy_wins: Number(r.copy_wins) }));
   });
   /**
    * A trader's profile photo, fetched from Invo's image host by the API and cached (the dashboard only
@@ -195,6 +199,7 @@ export async function buildApp({ db, env, avatarFetch }: ApiDeps): Promise<{ app
     const srcWins = srcClosed.filter(s => (s.direction === 'long' ? 1 : -1) * (n(s.closing_price)! - n(s.entry_price)!) > 0).length;
     return {
       trader: t, copies, sourcePositions: sources, signals: sigs,
+      comparison: await compareTrader(db, id, (await settings.getAll()).trading.mode),
       performance: {
         copied: { closed: closed.length, winRate: closed.length ? (wins / closed.length) * 100 : null, netPnl: closed.reduce((s, c) => s + n(c.realized_pnl)! - n(c.fees)!, 0) },
         observedSource: { closed: srcClosed.length, winRate: srcClosed.length ? (srcWins / srcClosed.length) * 100 : null },

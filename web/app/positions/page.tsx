@@ -9,6 +9,9 @@ import { Avatar } from '@/components/avatar';
 
 const toneCls = (v: number | null | undefined) => (pnlTone(v) === 'up' ? 'text-up' : pnlTone(v) === 'down' ? 'text-down' : '');
 const signed = (v: number) => `${v > 0 ? '+' : ''}${fmtUsd(v)}`;
+/** a price to sensible precision: 6 significant digits from 1 up (58,571.9), else up to 6 decimals (0.002751) */
+const fmtPx = (v: number | null | undefined) => (v === null || v === undefined ? '—'
+  : new Intl.NumberFormat('en-US', Math.abs(v) >= 1 ? { maximumSignificantDigits: 6 } : { maximumFractionDigits: 6 }).format(v));
 
 /** Totals of the per-copy estimates (copies without a current price are left out and counted). */
 function ValueSummary({ items }: { items: any[] }) {
@@ -94,10 +97,19 @@ export default function Positions() {
                   <div title={`Margin ${fmtUsd(p.estimate.margin)} + unrealised P&L ${fmtUsd(p.unrealized_pnl)} − closing fee ~${fmtUsd(p.estimate.closeFee)}`}><span className="text-muted">Back if closed ≈ </span>{fmtUsd(p.estimate.back)}</div>
                   <div className="col-span-2 sm:col-span-3" title="Realised so far + unrealised − fees paid − closing fee"><span className="text-muted">Net if closed now ≈ </span><span className={toneCls(p.estimate.net)}>{signed(p.estimate.net)}</span> <span className="text-muted">(after ~{fmtUsd(p.estimate.closeFee)} closing fee; entry value {fmtUsd(p.estimate.entryValue)})</span></div>
                 </>}
+                {tab === 'open' && p.liquidation && (
+                  <div className="col-span-2 sm:col-span-3" title="Hyperliquid's liquidation price for this coin's position, and how far the price is from it now">
+                    <span className="text-muted">Liquidation </span>{fmtPx(p.liquidation.price)}{' '}
+                    <span className={p.liquidation.distancePct <= (data?.liquidationWarningPct ?? 3) ? 'text-down' : 'text-muted'}>({Math.max(0, p.liquidation.distancePct).toFixed(2)}% away{p.liquidation.distancePct <= (data?.liquidationWarningPct ?? 3) ? ': close' : ''})</span>
+                  </div>
+                )}
                 <div><span className="text-muted">Realised </span><span className={pnlTone(net) === 'up' ? 'text-up' : pnlTone(net) === 'down' ? 'text-down' : ''}>{fmtUsd(net)}</span></div>
+                {tab === 'closed' && p.result?.returnPct != null && (
+                  <div title="Net result after fees ÷ the margin put up (entry value ÷ leverage)"><span className="text-muted">Return </span><span className={toneCls(p.result.returnPct)}>{p.result.returnPct > 0 ? '+' : ''}{p.result.returnPct.toFixed(1)}%</span> <span className="text-muted">on {fmtUsd(p.result.margin)}</span></div>
+                )}
                 <div><span className="text-muted">Open for </span>{duration(p.opened_at, p.closed_at)}</div>
                 <div><span className="text-muted">Synced </span>{ago(p.last_synced_at)}</div>
-                {tab === 'open' && <div className="col-span-2 sm:col-span-3"><span className="text-muted">Exchange position </span>{p.exchange ? `${fmtNum(p.exchange.szi)} ${p.coin} @ ${fmtNum(p.exchange.entryPx, 6)} (${p.exchange.leverageType} ${p.exchange.leverage}x) · liq ${fmtNum(p.exchange.liquidationPx, 6)}` : <span className="text-down">none on exchange</span>}</div>}
+                {tab === 'open' && <div className="col-span-2 sm:col-span-3"><span className="text-muted">Exchange position </span>{p.exchange ? `${fmtNum(p.exchange.szi)} ${p.coin} @ ${fmtNum(p.exchange.entryPx, 6)} (${p.exchange.leverageType} ${p.exchange.leverage}x) · liq ${fmtPx(p.exchange.liquidationPx)}` : <span className="text-down">none on exchange</span>}</div>}
                 {tab === 'closed' && p.close_reason && <div className="col-span-2"><span className="text-muted">Reason </span>{p.close_reason.replace(/_/g, ' ')}</div>}
               </div>
               {tab === 'open' && (

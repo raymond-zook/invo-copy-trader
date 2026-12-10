@@ -1,6 +1,7 @@
 import type { Ctx } from '../core/context.js';
 import { PaperExchange, type PaperLiquidation } from '../exchange/paper.js';
 import { traderLabel } from '../lib/util.js';
+import { positionReturn, signedPct } from './returns.js';
 
 const fmtPx = (x: number) => new Intl.NumberFormat('en-US', { maximumSignificantDigits: 6 }).format(x);
 
@@ -37,9 +38,11 @@ export async function checkPaperLiquidations(ctx: Ctx): Promise<number> {
   for (const x of closed) {
     const t = (await ctx.db.query('SELECT username, invo_user_id FROM traders WHERE id=$1', [x.traderId])).rows[0];
     const lost = -(x.pnl - x.fee);
+    const ret = await positionReturn(ctx.db, x.positionId);
     const msg = `💥 LIQUIDATED (paper): your copy of ${traderLabel(t?.username, t?.invo_user_id)}: ${x.direction.toUpperCase()} ${x.l.coin} ${x.l.leverage}x`
       + ` — price ${fmtPx(x.l.markPx)} reached the liquidation price ${fmtPx(x.l.liquidationPx)}.`
-      + ` Lost $${lost.toFixed(2)} of its $${x.margin.toFixed(2)} margin.`;
+      + ` Lost $${lost.toFixed(2)} of its $${x.margin.toFixed(2)} margin`
+      + (ret?.returnPct != null ? `; return ${signedPct(ret.returnPct)} including all fees.` : '.');
     await ctx.events.system('paper_liquidation', 'warn', msg, { positionId: x.positionId, ...x.l });
     await ctx.events.notify('position_closed', msg);
   }

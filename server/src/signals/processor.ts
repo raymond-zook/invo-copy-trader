@@ -11,6 +11,7 @@ import { recordCloseOnInvo, recordOpenOnInvo, recordUpdateOnInvo } from '../posi
 import { TraderOverride, type AllSettings } from '../settings/schema.js';
 import { resolveTraderLimits, type TraderLimits } from '../risk/trader-limits.js';
 import { profileOf, saveProfile } from '../traders/profile.js';
+import { describeReturn, positionReturn } from '../positions/returns.js';
 import type { AccountState, AssetMeta, TradingMode } from '../exchange/types.js';
 import { errMsg, fmtNum, traderLabel } from '../lib/util.js';
 
@@ -540,8 +541,10 @@ export class SignalProcessor {
           { kind: 'reduce', assetIndex: asset.index, qtyBefore, qtyAfter, leverage: null, submissions: subs });
       } else {
         await recordCloseOnInvo(this.ctx, pos.id, { assetIndex: asset.index, qtyBefore, qtyAfter, ...subs[0] }, s?.id ?? null);
+        const ret = await positionReturn(this.ctx.db, pos.id);
+        const result = (ret && describeReturn(ret, after.leverage ?? pos.leverage)) ?? `realised P&L $${(after.realized_pnl - after.fees).toFixed(2)} net`;
         await this.ctx.events.notify('position_closed',
-          `🏁 Closed your copy of ${await this.nameOf(null, pos.trader_id)}: ${pos.direction.toUpperCase()} ${pos.coin} (${({ close: 'trader closed', reduce: 'trader reduced', manual_close: 'closed by you', emergency_close: 'emergency stop' } as Record<string, string>)[purpose] ?? purpose}) @ ${out.avgPx?.toPrecision(6)} — realised P&L $${(after.realized_pnl - after.fees).toFixed(2)} net`);
+          `🏁 Closed your copy of ${await this.nameOf(null, pos.trader_id)}: ${pos.direction.toUpperCase()} ${pos.coin} (${({ close: 'trader closed', reduce: 'trader reduced', manual_close: 'closed by you', emergency_close: 'emergency stop' } as Record<string, string>)[purpose] ?? purpose}) @ ${out.avgPx?.toPrecision(6)} — ${result}`);
       }
     }
     if (out.status !== 'filled') {

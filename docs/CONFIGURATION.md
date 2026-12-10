@@ -140,6 +140,9 @@ Other discovery behaviour:
 - Qualification is fail-closed: a criterion that can't be evaluated because Invo has no data for
   it counts as failed.
 - Auto-follow never follows blacklisted traders or traders you deliberately unfollowed.
+- The Invo stats of followed traders (win rate, closed trades, return…) are refreshed once a day, a few
+  traders per run (a failed refresh is retried an hour later). Tiered sizing and the per-trader win-rate
+  limit use these numbers. "Refresh stats" on a trader's page refreshes one at once.
 
 ### Invo follows
 
@@ -164,7 +167,13 @@ Temporary failures (rate limits, timeouts) leave the status unchanged.
 - source signal (off by default; noisy)
 - trade copied, trade rejected
 - execution failed
-- position closed
+- position closed, with the copy's return: its net result after all fees on the margin it put up
+  (entry value of everything bought ÷ leverage), and how far the price moved in its favour or against it
+- copy near its liquidation price: when the price comes within `liquidationWarningPct` (default 3%) of the
+  liquidation price, and again, louder, within a third of that (1%). Hyperliquid holds one position per
+  coin, so the check is per coin and names every trader whose copy is in it. It alerts again only after
+  the price has been well clear (more than 1.5× the distance). High-leverage copies can open already
+  inside the distance (a 40x BTC copy is about 1.25% from liquidation): they alert once when opened.
 - daily summary (`dailySummaryHourUtc`, default 20)
 - loss threshold
 - API failure

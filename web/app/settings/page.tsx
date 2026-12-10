@@ -225,14 +225,19 @@ function Notifications({ values, reload, toast }: { values: any; reload: () => v
   const [v, setV] = useState(values);
   useEffect(() => setV(values), [values]);
   const { busy, run } = useAction(toast);
-  const EV: Record<string, string> = { trader_followed: 'New followed trader', source_signal: 'Every source signal (noisy)', trade_copied: 'Successful copy', trade_rejected: 'Rejected trade', execution_failed: 'Failed execution', position_closed: 'Position closed', daily_summary: 'Daily summary', loss_threshold: 'Loss / drawdown limit hit', api_failure: 'API failures', auth_expired: 'Authentication expired', worker_crash: 'Worker crash / restart', emergency_stop: 'Emergency stop', reconcile_mismatch: 'Position mismatch', unposted_trade: 'Trade opened without a post in a portfolio you don\'t follow (not copied)' };
+  const EV: Record<string, string> = { trader_followed: 'New followed trader', source_signal: 'Every source signal (noisy)', trade_copied: 'Successful copy', trade_rejected: 'Rejected trade', execution_failed: 'Failed execution', position_closed: 'Position closed (with its return)', liquidation_warning: 'Copy near its liquidation price', daily_summary: 'Daily summary', loss_threshold: 'Loss / drawdown limit hit', api_failure: 'API failures', auth_expired: 'Authentication expired', worker_crash: 'Worker crash / restart', emergency_stop: 'Emergency stop', reconcile_mismatch: 'Position mismatch', unposted_trade: 'Trade opened without a post in a portfolio you don\'t follow (not copied)' };
   return (
     <Card title="Telegram notifications" action={<div className="flex gap-2"><Button busy={busy === 't'} onClick={() => run('t', () => api('/notifications/test', { method: 'POST' }), 'Test message sent')}>Send test</Button><Button variant="primary" busy={busy === 's'} onClick={() => run('s', () => api('/settings/notifications', { method: 'PUT', body: v }), 'Saved').then(reload)}>Save</Button></div>}>
       <label className="mb-3 flex items-center gap-2 text-sm"><input type="checkbox" checked={v.telegramEnabled} onChange={e => setV({ ...v, telegramEnabled: e.target.checked })} />Enable Telegram (configure bot token + chat ID under Connections)</label>
       <div className="grid gap-2 sm:grid-cols-2">
         {Object.entries(EV).map(([k, l]) => <label key={k} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={v.events?.[k] !== false} onChange={e => setV({ ...v, events: { ...v.events, [k]: e.target.checked } })} />{l}</label>)}
       </div>
-      <div className="mt-3 max-w-48"><Field label="Daily summary hour (UTC)"><input className={inputCls} inputMode="numeric" value={v.dailySummaryHourUtc} onChange={e => setV({ ...v, dailySummaryHourUtc: Number(e.target.value) })} /></Field></div>
+      <div className="mt-3 grid max-w-2xl gap-3 sm:grid-cols-2">
+        <Field label="Daily summary hour (UTC)"><input className={inputCls} inputMode="numeric" value={v.dailySummaryHourUtc} onChange={e => setV({ ...v, dailySummaryHourUtc: Number(e.target.value) })} /></Field>
+        <Field label="Liquidation warning distance (%)" hint="Alert when a copy's price is within this % of its liquidation price, and again within a third of it.">
+          <input className={inputCls} inputMode="decimal" value={v.liquidationWarningPct ?? 3} onChange={e => setV({ ...v, liquidationWarningPct: Number(e.target.value) })} />
+        </Field>
+      </div>
     </Card>
   );
 }

@@ -8,7 +8,8 @@ import { UnfollowDialog } from '@/components/trader-actions';
 import { useApi } from '@/lib/hooks';
 import { PortfolioChoice } from '@/components/portfolio-choice';
 import { Avatar } from '@/components/avatar';
-import { api, duration, fmtNum, fmtPct, fmtTime, fmtUsd } from '@/lib/api';
+import { TraderVsCopies } from '@/components/trader-vs-copies';
+import { ago, api, duration, fmtNum, fmtPct, fmtTime, fmtUsd } from '@/lib/api';
 
 function Overrides({ trader, onSaved, toast }: { trader: any; onSaved: () => void; toast: (m: string, k?: 'ok' | 'err') => void }) {
   const [o, setO] = useState<Record<string, any>>(trader.settings_override ?? {});
@@ -86,11 +87,12 @@ function TraderDetail() {
             </div>
           </Card>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <Stat label="Invo win rate" value={fmtPct(s.winRate)} sub={`${fmtNum(s.wonPositions, 0)}W / ${fmtNum(s.lostPositions, 0)}L`} />
+            <Stat label="Invo win rate" value={fmtPct(s.winRate)} sub={`${fmtNum(s.wonPositions, 0)}W / ${fmtNum(s.lostPositions, 0)}L · updated ${ago(t.last_evaluated_at)}`} />
             <Stat label="Invo return" value={fmtPct(s.percentChange, 0)} sub={`${fmtNum(s.closedPositions, 0)} closed`} />
             <Stat label="Your copies (net)" value={fmtUsd(data.performance.copied.netPnl)} tone={pnlTone(data.performance.copied.netPnl)} sub={`${data.performance.copied.closed} closed · win ${fmtPct(data.performance.copied.winRate, 0)}`} />
             <Stat label="Observed source trades" value={data.performance.observedSource.closed} sub={`win ${fmtPct(data.performance.observedSource.winRate, 0)} (seen by this app)`} />
           </div>
+          {data.comparison && <TraderVsCopies c={data.comparison} />}
           {t.qualification && (
             <Card title="Discovery criteria">
               <div className="grid gap-1 sm:grid-cols-2">
